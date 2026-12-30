@@ -22,6 +22,7 @@ func main() {
 const usage = `usage: slipstream <command> [flags]
 
 commands:
+  serve      run the OpenAI-compatible HTTP server
   generate   generate text for one prompt and report tokens per second
 
 Run "slipstream <command> -h" for the flags of a command.`
@@ -31,6 +32,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("no command\n%s", usage)
 	}
 	switch args[0] {
+	case "serve":
+		return serve(ctx, args[1:], stderr)
 	case "generate":
 		return generate(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":

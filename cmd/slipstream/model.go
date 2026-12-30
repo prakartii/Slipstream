@@ -3,7 +3,9 @@ package main
 import (
 	"flag"
 	"fmt"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/prakartii/Slipstream/internal/model"
 	"github.com/prakartii/Slipstream/internal/tokenizer"
@@ -30,4 +32,9 @@ func (f *modelFlags) load() (*model.Model, *tokenizer.Tokenizer, error) {
 		return nil, nil, err
 	}
 	return m, tok, nil
+}
+
+// modelName is the checkpoint's file name without its extension.
+func modelName(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 }
