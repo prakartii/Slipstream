@@ -211,3 +211,6 @@ func (r *Runner) feedForward(layer int, x tensor.Matrix) {
 	tensor.MulBatch(r.pool, out, lw.w2, h1)
 	tensor.Add(x.Data, out.Data)
 }
+
+// Config returns the hyperparameters of the model being run.
+func (r *Runner) Config() Config { return r.m.cfg }
