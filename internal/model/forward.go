@@ -16,6 +16,9 @@ type Segment struct {
 	Cache  kv.Cache
 	Pos    int
 	Tokens []int
+	// NoLogits skips the output projection for this segment, for a piece of a
+	// prompt that does not reach its end.
+	NoLogits bool
 }
 
 // Runner runs forward passes over a model, reusing its buffers. It is not safe
@@ -54,9 +57,9 @@ func (m *Model) NewRunner(pool *tensor.Pool) *Runner {
 }
 
 // Forward runs all segments as one batch and returns, for each segment, the
-// logits predicting the token after its last one. It writes the new keys and
-// values into each segment's cache. The returned rows are valid until the next
-// call.
+// logits predicting the token after its last one, or nil if it set NoLogits. It
+// writes the new keys and values into each segment's cache. The returned rows
+// are valid until the next call.
 func (r *Runner) Forward(segments []Segment) ([][]float32, error) {
 	m, cfg := r.m, r.m.cfg
 	r.rows = r.rows[:0]
@@ -90,17 +93,33 @@ func (r *Runner) Forward(segments []Segment) ([][]float32, error) {
 	}
 
 	// Only the last token of each segment needs logits.
-	last := r.last.matrix(len(segments), cfg.Dim)
-	at := 0
-	for i, s := range segments {
-		at += len(s.Tokens)
-		tensor.RMSNorm(last.Row(i), x.Row(at-1), m.w.norm, normEps)
+	wanted := 0
+	for _, s := range segments {
+		if !s.NoLogits {
+			wanted++
+		}
 	}
-	logits := r.logits.matrix(len(segments), cfg.VocabSize)
-	tensor.MulBatch(r.pool, logits, m.w.output, last)
 	out := make([][]float32, len(segments))
-	for i := range out {
-		out[i] = logits.Row(i)
+	if wanted == 0 {
+		return out, nil
+	}
+	last := r.last.matrix(wanted, cfg.Dim)
+	at, j := 0, 0
+	for _, s := range segments {
+		at += len(s.Tokens)
+		if !s.NoLogits {
+			tensor.RMSNorm(last.Row(j), x.Row(at-1), m.w.norm, normEps)
+			j++
+		}
+	}
+	logits := r.logits.matrix(wanted, cfg.VocabSize)
+	tensor.MulBatch(r.pool, logits, m.w.output, last)
+	j = 0
+	for i, s := range segments {
+		if !s.NoLogits {
+			out[i] = logits.Row(j)
+			j++
+		}
 	}
 	return out, nil
 }

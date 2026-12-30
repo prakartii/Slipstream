@@ -144,6 +144,28 @@ func TestBatchedMatchesSolo(t *testing.T) {
 	}
 }
 
+// Skipping the logits of some segments must not change the others.
+func TestNoLogits(t *testing.T) {
+	m := testModel(t, testConfig)
+	r := m.NewRunner(nil)
+	want := forwardOne(t, r, newCache(m), 0, 5, 6, 7)
+
+	cache := newCache(m)
+	out, err := r.Forward([]Segment{
+		{Cache: cache, Tokens: []int{5, 6}, NoLogits: true},
+		{Cache: newCache(m), Tokens: []int{5, 6, 7}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0] != nil || !equalBits(out[1], want) {
+		t.Fatal("wrong logits with a skipped segment")
+	}
+	if got := forwardOne(t, r, cache, 2, 7); !equalBits(got, want) {
+		t.Error("the skipped segment did not fill its cache")
+	}
+}
+
 func TestForwardRejectsBadSegments(t *testing.T) {
 	m := testModel(t, testConfig)
 	r := m.NewRunner(nil)

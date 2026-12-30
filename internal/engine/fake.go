@@ -94,7 +94,9 @@ func (f *Fake) Forward(segments []model.Segment) ([][]float32, error) {
 			next = tokenizer.EOS
 		}
 		logits[next] = 100
-		out[i] = logits
+		if !s.NoLogits {
+			out[i] = logits
+		}
 	}
 	return out, nil
 }
