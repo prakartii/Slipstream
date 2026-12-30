@@ -1,0 +1,5 @@
+Once upon a time
+Lily and Tom went to the park. Tom said,
+The big red dog
+héllo wörld — 日本語 🙂 <0x41> "quotes"
+  Two leading spaces\nand a newline, then\ttab and CamelCaseWords12345.
