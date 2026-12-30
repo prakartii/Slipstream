@@ -131,8 +131,11 @@ type Summary struct {
 	TTFTp99               float64 `json:"ttft_p99_ms"`
 	ITLp50                float64 `json:"itl_p50_ms"`
 	ITLp99                float64 `json:"itl_p99_ms"`
-	E2Ep50                float64 `json:"e2e_p50_ms"`
-	E2Ep99                float64 `json:"e2e_p99_ms"`
+	// ITLMax is the longest gap between two tokens of one request. A rare long
+	// stall does not move a percentile, so it is reported separately.
+	ITLMax float64 `json:"itl_max_ms"`
+	E2Ep50 float64 `json:"e2e_p50_ms"`
+	E2Ep99 float64 `json:"e2e_p99_ms"`
 }
 
 // Milliseconds converts a duration to fractional milliseconds.
@@ -164,6 +167,9 @@ func Summarize(records []Record, wall time.Duration, keep func(Record) bool) Sum
 	}
 	s.TTFTp50, s.TTFTp99 = Milliseconds(Percentile(ttft, 50)), Milliseconds(Percentile(ttft, 99))
 	s.ITLp50, s.ITLp99 = Milliseconds(Percentile(itl, 50)), Milliseconds(Percentile(itl, 99))
+	for _, gap := range itl {
+		s.ITLMax = math.Max(s.ITLMax, Milliseconds(gap))
+	}
 	s.E2Ep50, s.E2Ep99 = Milliseconds(Percentile(total, 50)), Milliseconds(Percentile(total, 99))
 	return s
 }

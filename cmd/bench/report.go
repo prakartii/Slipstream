@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/prakartii/Slipstream/internal/loadgen"
 )
@@ -30,7 +32,47 @@ func reportCommand(args []string, w io.Writer) error {
 	if err := json.Unmarshal(data, &res); err != nil {
 		return fmt.Errorf("%s: %w", *in, err)
 	}
+	if err := resummarize(&res, strings.TrimSuffix(*in, ".json")+".records.jsonl.gz"); err != nil {
+		return err
+	}
 	return report(w, res)
+}
+
+// resummarize recomputes the cell summaries from the per-request records, so
+// that statistics added since a run can be reported for it.
+func resummarize(res *results, path string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // only the summaries were kept
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zip, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	dec := json.NewDecoder(zip)
+	for {
+		var line struct {
+			Cell    cell             `json:"cell"`
+			Records []loadgen.Record `json:"records"`
+		}
+		if err := dec.Decode(&line); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		for i := range res.Cells {
+			c := &res.Cells[i]
+			if c.Config == line.Cell.Config && c.Workload == line.Cell.Workload &&
+				c.Concurrency == line.Cell.Concurrency && c.Rep == line.Cell.Rep {
+				wall := time.Duration(c.Summary.WallSeconds * float64(time.Second))
+				c.Summary = loadgen.Summarize(line.Records, wall, nil)
+			}
+		}
+	}
 }
 
 // spread renders the median of v with its range.
@@ -59,6 +101,7 @@ var columns = []struct {
 	{"TTFT p50", func(s loadgen.Summary) float64 { return s.TTFTp50 }},
 	{"TTFT p99", func(s loadgen.Summary) float64 { return s.TTFTp99 }},
 	{"Inter-token p99", func(s loadgen.Summary) float64 { return s.ITLp99 }},
+	{"Longest gap", func(s loadgen.Summary) float64 { return s.ITLMax }},
 	{"E2E p50", func(s loadgen.Summary) float64 { return s.E2Ep50 }},
 	{"E2E p99", func(s loadgen.Summary) float64 { return s.E2Ep99 }},
 }
