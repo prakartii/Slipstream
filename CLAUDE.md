@@ -126,4 +126,5 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 10: robustness (fuzzing, disconnect stress, shutdown under load)
 - [x] Phase 11: live dashboard at `/dashboard` (verified in a browser)
 - [x] Phase 12: polish (README)
-- [ ] Stretch: int8 quantization; optional llama.cpp backend
+- [x] Stretch: int8 quantization (`-int8`; saves memory, slower)
+- [ ] Stretch (optional): llama.cpp backend

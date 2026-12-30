@@ -116,6 +116,11 @@ What to take from it:
   for seconds while a wave of new prompts is computed. Chunking fixes the stall
   and pays for it in tail first-token and end-to-end latency.
 
+**int8 weights** (`-int8`) cut weight memory to a quarter with no measurable
+loss of quality, but run **slower** than float32 (89 against 116 tokens/s on
+stories15M): without SIMD, integer multiplies cost more instructions than float
+ones. [Details](docs/BENCHMARKS.md#int8-quantization-stretch).
+
 ## Design decisions
 
 - Keys and values live in blocks from the start, so sharing a prefix is a matter
@@ -145,15 +150,14 @@ are skipped without them.
   project does not use.
 - Small TinyStories models. They write simple children's stories; they are not
   useful assistants, and the chat endpoint just continues the message text.
-- One model, one process. float32 weights only.
+- One model, one process.
 - Not hardened for the open internet: no authentication or rate limiting. It
   listens on localhost by default.
 - Benchmarks come from one laptop, where repeated runs can differ by 20-30%.
 
 ## Roadmap
 
-- int8 weight quantization
-- SIMD kernels in Go assembly
+- SIMD kernels in Go assembly, which would also make int8 worth its while
 - Speculative decoding
 - Sharing prefix computation between requests admitted together
 

@@ -341,3 +341,62 @@ and the prefix cache a further 1.4-1.6x when prompts share most of their text.
 Chunked prefill adds no throughput; it is a latency trade-off, and it stays off
 by default. All of these are small-model, CPU, pure-Go figures: optimised
 engines are far faster in absolute terms.
+
+## int8 quantization (stretch)
+
+`-int8` keeps every weight matrix as 8-bit integers with one scale per row, and
+quantizes each input vector as it arrives. Normalisation weights and the KV cache
+stay in float32.
+
+**Result: a quarter of the weight memory with no measurable loss of quality, but
+slower.** In pure Go it is not a speed optimisation.
+
+### Accuracy and memory
+
+`SLIPSTREAM_ALL_MODELS=1 go test -run Int8Accuracy -v ./internal/model`. Both
+forms read the same 126-token text, written for this test, and predict each next
+token.
+
+| Model | Same top token as float32 | Mean KL | Perplexity float32 / int8 | Weights float32 / int8 |
+|---|---|---|---|---|
+| stories15M  | 94.4% | 0.0065 nats | 13.06 / 12.88 | 60.8 / 15.4 MB |
+| stories42M  | 95.2% | 0.0070 nats | 13.01 / 12.98 | 166.8 / 42.0 MB |
+| stories110M | 95.2% | 0.0028 nats | 11.65 / 11.62 | 438.1 / 110.1 MB |
+
+int8 perplexity comes out slightly lower, which on 126 tokens is noise, not an
+improvement. The test text is short, so this would not detect small differences.
+Greedy continuations do diverge from float32 sooner or later.
+
+### Speed
+
+Raw benchmark output:
+[go-bench-int8.txt](../benchmarks/results/go-bench-int8.txt). Medians of three.
+
+`BenchmarkForward`, decoded tokens/s, 15M shape:
+
+| Batch | float32 | int8 |
+|------:|--------:|-----:|
+| 1  | 170 | 135 |
+| 8  | 271 | 255 |
+| 32 | 318 | 180 |
+
+`slipstream generate -n 100 -ignore-eos [-int8]`, alternating runs:
+
+| Model | float32 tokens/s | int8 tokens/s |
+|---|---:|---:|
+| stories15M  | 116 | 89 |
+| stories110M | 24 | 17 |
+
+The kernels on their own, one thread, billions of multiply-adds per second:
+
+| | weights in cache | weights in memory |
+|---|---|---|
+| float32 | 0.88 | 0.96 |
+| int8 | 0.74 | 0.74 |
+
+The compiled int8 loop needs two sign-extending loads, a multiply and an add for
+every element, one at a time, where float32 needs fewer instructions. Smaller
+data does not help when arithmetic instructions, not memory, are the limit. int8
+pays off with SIMD instructions that multiply many bytes at once, which pure Go
+cannot issue without assembly. The wider gap at batch 32 was not investigated
+further.

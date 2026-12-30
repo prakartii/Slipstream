@@ -160,3 +160,7 @@ Appended as choices are made.
     admission.
 37. **Dashboard streams end when shutdown starts,** or an open browser tab would
     hold the server for the whole grace period.
+38. **int8 is symmetric, scaled per row,** for weights and for each input vector
+    separately, so a sequence's result does not depend on the rest of its batch.
+    Tied embedding and output matrices share one quantized copy. It is off by
+    default: it saves memory but is slower here.
