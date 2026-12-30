@@ -118,3 +118,17 @@ Appended as choices are made.
     the oldest request always progresses.
 22. **Admission keeps headroom** of one block per running sequence, to avoid
     admitting a request only to preempt it on the next iteration.
+23. **The prefix cache is a tree of exact blocks,** keyed by parent node and the
+    block's token ids rather than by a hash value, so there are no collisions
+    to verify. Only full blocks are cached.
+24. **Tables adopt cached blocks.** Identical prompts admitted together compute
+    duplicate blocks; on insert the table switches to the cached copy. This also
+    guarantees that every cached path is referenced by whoever extended it, so
+    no block can be both unused and unevictable.
+25. **A fully cached prompt recomputes its last token** (its logits are needed),
+    appending into a shared block: this is where copy-on-write is used in
+    production.
+26. **Sharing happens at admission,** after a block has been computed. Requests
+    admitted in the same iteration with the same new prefix each compute it.
+27. **The KV pool is sized by memory:** 256 MiB by default, capped at twice what
+    a full batch of full-length sequences needs.

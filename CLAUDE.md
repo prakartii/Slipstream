@@ -111,7 +111,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 3: paged KV cache; paged attention is bit-identical to contiguous
 - [x] Phase 4: naive server (`serve -mode naive`)
 - [x] Phase 5: continuous batching (`serve -mode batch`, the default)
-- [ ] Phase 6: prefix caching
+- [x] Phase 6: prefix caching (`-prefix-cache`, on by default)
 - [ ] Phase 7: scheduling policies and chunked prefill
 - [ ] Phase 8: observability and load generator
 - [ ] Phase 9: benchmark and analysis
