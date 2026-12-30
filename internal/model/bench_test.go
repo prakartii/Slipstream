@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"math/rand"
 	"runtime"
 	"testing"
@@ -35,4 +36,52 @@ func BenchmarkAttention(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkForward measures one decode step of the whole model, at the shape of
+// stories15M, for batches of sequences that are 64 tokens long.
+func BenchmarkForward(b *testing.B) {
+	cfg := Config{Dim: 288, HiddenDim: 768, Layers: 6, Heads: 6, KVHeads: 3, VocabSize: 32000, SeqLen: 256, SharedOutput: true}
+	m := testModel(b, cfg)
+	pool := tensor.NewPool(runtime.GOMAXPROCS(0))
+	defer pool.Close()
+	for _, batch := range []int{1, 8, 32} {
+		b.Run(fmt.Sprintf("batch=%d", batch), func(b *testing.B) {
+			r := m.NewRunner(pool)
+			segs := make([]Segment, batch)
+			for i := range segs {
+				segs[i] = Segment{Cache: newCache(m), Pos: 64, Tokens: []int{i + 1}}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := r.Forward(segs); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "tok/s")
+		})
+	}
+}
+
+// BenchmarkPrefill measures computing a whole 192-token prompt in one pass.
+func BenchmarkPrefill(b *testing.B) {
+	cfg := Config{Dim: 288, HiddenDim: 768, Layers: 6, Heads: 6, KVHeads: 3, VocabSize: 32000, SeqLen: 256, SharedOutput: true}
+	m := testModel(b, cfg)
+	pool := tensor.NewPool(runtime.GOMAXPROCS(0))
+	defer pool.Close()
+	r := m.NewRunner(pool)
+	tokens := make([]int, 192)
+	for i := range tokens {
+		tokens[i] = i + 1
+	}
+	segs := []Segment{{Cache: newCache(m), Tokens: tokens}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.Forward(segs); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(b.N*len(tokens))/b.Elapsed().Seconds(), "tok/s")
 }
