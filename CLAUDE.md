@@ -112,7 +112,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 4: naive server (`serve -mode naive`)
 - [x] Phase 5: continuous batching (`serve -mode batch`, the default)
 - [x] Phase 6: prefix caching (`-prefix-cache`, on by default)
-- [ ] Phase 7: scheduling policies and chunked prefill
+- [x] Phase 7: FCFS/SPF and chunked prefill (`-policy`, `-prefill-chunk`)
 - [ ] Phase 8: observability and load generator
 - [ ] Phase 9: benchmark and analysis
 - [ ] Phase 10: robustness

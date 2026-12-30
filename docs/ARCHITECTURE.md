@@ -132,3 +132,10 @@ Appended as choices are made.
     admitted in the same iteration with the same new prefix each compute it.
 27. **The KV pool is sized by memory:** 256 MiB by default, capped at twice what
     a full batch of full-length sequences needs.
+28. **The policy orders both admission and the prefill budget.** Ordering only
+    admission left short prompts stuck behind a long one's chunks.
+29. **Shortest-prompt-first ages by count, not by clock:** after 64 passes (of
+    admission, or iterations without prefill budget) a request goes first, which
+    keeps tests deterministic.
+30. **Decoding tokens are not charged to the chunk budget.** The budget bounds
+    prompt work per iteration; every decoding sequence always advances.
