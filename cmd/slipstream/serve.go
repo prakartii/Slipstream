@@ -25,6 +25,7 @@ type serveConfig struct {
 	fakeDelay         time.Duration
 	blockSize         int
 	maxBatch, blocks  int
+	prefixCache       bool
 	maxQueue          int
 	maxTokens         int
 	timeout           time.Duration
@@ -40,7 +41,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&c.addr, "addr", "127.0.0.1:8080", "listen address")
 	fs.StringVar(&c.mode, "mode", "batch", "engine: batch (continuous batching) or naive (one request at a time)")
 	fs.IntVar(&c.maxBatch, "max-batch", 32, "batch mode: sequences running at once")
-	fs.IntVar(&c.blocks, "blocks", 0, "batch mode: KV pool size in blocks (0: four full contexts)")
+	fs.IntVar(&c.blocks, "blocks", 0, "batch mode: KV pool size in blocks (0: up to 256 MiB)")
+	fs.BoolVar(&c.prefixCache, "prefix-cache", true, "batch mode: share the KV blocks of common prompt prefixes")
 	fs.BoolVar(&c.fake, "fake", false, "serve a weightless fake model, for trying the server without downloads")
 	fs.DurationVar(&c.fakeDelay, "fake-delay", 20*time.Millisecond, "latency of each fake forward pass")
 	fs.IntVar(&c.blockSize, "block-size", 16, "token positions per KV cache block")
@@ -107,7 +109,7 @@ func (c *serveConfig) engine(b engine.Backend) (engine.Engine, error) {
 	case "naive":
 		return baseline.New(b, baseline.Config{BlockSize: c.blockSize, MaxQueue: c.maxQueue})
 	case "batch":
-		return sched.New(b, sched.Config{BlockSize: c.blockSize, MaxQueue: c.maxQueue, MaxBatch: c.maxBatch, Blocks: c.blocks})
+		return sched.New(b, sched.Config{BlockSize: c.blockSize, MaxQueue: c.maxQueue, MaxBatch: c.maxBatch, Blocks: c.blocks, PrefixCache: c.prefixCache})
 	default:
 		return nil, fmt.Errorf("unknown -mode %q", c.mode)
 	}
