@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +32,8 @@ type Options struct {
 	// naming one, so that a run can be reproduced.
 	Seed   int64
 	Logger *slog.Logger
+	// DashboardInterval is the time between dashboard updates, default 500 ms.
+	DashboardInterval time.Duration
 }
 
 func (o *Options) setDefaults() {
@@ -52,6 +55,9 @@ func (o *Options) setDefaults() {
 	if o.ShutdownGrace <= 0 {
 		o.ShutdownGrace = 15 * time.Second
 	}
+	if o.DashboardInterval <= 0 {
+		o.DashboardInterval = 500 * time.Millisecond
+	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -65,12 +71,16 @@ type Server struct {
 	requests atomic.Int64
 	draining atomic.Bool
 	metrics  serverMetrics
+	// stopping is closed when shutdown begins, to end streams that would
+	// otherwise never finish by themselves.
+	stopping chan struct{}
+	stop     sync.Once
 }
 
 // New returns a server for eng, which must use the vocabulary of tok.
 func New(eng engine.Engine, tok *tokenizer.Tokenizer, opts Options) *Server {
 	opts.setDefaults()
-	s := &Server{eng: eng, tok: tok, opts: opts}
+	s := &Server{eng: eng, tok: tok, opts: opts, stopping: make(chan struct{})}
 	s.initMetrics()
 	return s
 }
@@ -83,6 +93,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("GET /health", s.handleHealth)
+	mux.HandleFunc("GET /dashboard", s.handleDashboard)
+	mux.HandleFunc("GET /dashboard/events", s.handleDashboardEvents)
 	return mux
 }
 
@@ -110,6 +122,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	case <-ctx.Done():
 	}
 	s.draining.Store(true)
+	s.stop.Do(func() { close(s.stopping) })
 	s.opts.Logger.Info("shutting down", "grace", s.opts.ShutdownGrace)
 	graceCtx, stop := context.WithTimeout(context.Background(), s.opts.ShutdownGrace)
 	defer stop()

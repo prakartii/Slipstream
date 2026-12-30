@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slipstream dashboard</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,.10); --track: #e7e7e7;
+    --series-1: #257de0; --series-2: #f47230; --good: #0aac23; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,.10); --track: #303030;
+      --series-1: #338ced; --series-2: #e76624;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 14px; margin: 0; }
+  .muted { color: var(--ink-2); }
+  #status { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--critical); }
+  #status.live #dot { background: var(--good); }
+  .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .tile .label { color: var(--ink-2); }
+  .tile .value { font-size: 30px; font-weight: 600; line-height: 1.25; }
+  .tile .note { color: var(--ink-2); font-size: 12px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+  .wide { grid-column: 1 / -1; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); font-size: 12px; }
+  .key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+  .plot { position: relative; height: 180px; }
+  .plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .plot:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+  svg text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tip { position: absolute; top: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--ring);
+         border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: nowrap;
+         box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; z-index: 1; }
+  .tip b { font-size: 13px; margin-right: 6px; }
+  .meter { display: flex; gap: 2px; height: 18px; border-radius: 4px; overflow: hidden; margin: 4px 0 10px; }
+  .meter span { display: block; min-width: 0; transition: flex-grow .2s; flex: 0 1 0; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--ink-2); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; width: 100%; }
+  th, td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--ink-2); font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Slipstream</h1>
+    <span class="muted">model <span id="model">–</span></span>
+    <span id="status" role="status"><span id="dot"></span><span id="status-text">connecting</span></span>
+  </header>
+
+  <section class="tiles" aria-label="Current values">
+    <div class="card tile"><div class="label">Output tokens/s</div><div class="value" id="t-rate">–</div><div class="note" id="n-rate">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Running batch</div><div class="value" id="t-batch">–</div><div class="note" id="n-batch">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Queue depth</div><div class="value" id="t-queue">–</div><div class="note">requests waiting</div></div>
+    <div class="card tile"><div class="label">Prefix cache hit rate</div><div class="value" id="t-hit">–</div><div class="note" id="n-hit">&nbsp;</div></div>
+  </section>
+
+  <section class="charts">
+    <div class="card wide">
+      <div class="head"><h2>KV cache blocks</h2><span class="legend" id="kv-legend"></span></div>
+      <div class="meter" id="meter" role="img"></div>
+      <div class="plot" id="c-kv" tabindex="0"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Throughput (tokens/s, 2 s average)</h2><span class="legend" id="l-tps"></span></div>
+      <div class="plot" id="c-tps" tabindex="0"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Requests</h2><span class="legend" id="l-req"></span></div>
+      <div class="plot" id="c-req" tabindex="0"></div>
+    </div>
+    <div class="card wide">
+      <div class="head"><h2>Prefix cache hit rate (% of prompt tokens, last 10 s)</h2></div>
+      <div class="plot" id="c-hit" tabindex="0"></div>
+    </div>
+  </section>
+
+  <details>
+    <summary>Recent samples as a table</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>Time</th><th>Output tok/s</th><th>Prompt tok/s</th><th>Running</th><th>Waiting</th>
+        <th>Blocks used</th><th>Blocks cached</th><th>Hit %</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </details>
+</main>
+
+<script>
+"use strict";
+const WINDOW_MS = 60000;
+const samples = [];
+const $ = id => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+
+function el(tag, attrs, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const fmt = v => v === null ? "–" : v >= 100 ? Math.round(v).toLocaleString("en-US") : (Math.round(v * 10) / 10).toString();
+const clock = t => new Date(t).toLocaleTimeString([], {hour12: false});
+
+// niceMax is a round upper bound that divides into four clean steps.
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 4, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function chart(id, series, opts = {}) {
+  const box = $(id);
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  const svg = el("svg", {role: "img", "aria-label": series.map(s => s.name).join(" and ") + " over the last minute"});
+  box.append(svg, tip);
+  let cursor = null; // index of the sample under the pointer or keyboard
+
+  function draw() {
+    const w = box.clientWidth, h = box.clientHeight, left = 40, right = 8, top = 8, bottom = 20;
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.replaceChildren();
+    if (!samples.length) return;
+    const end = samples[samples.length - 1].t, start = end - WINDOW_MS;
+    const max = opts.max || niceMax(Math.max(0, ...samples.flatMap(p => series.map(s => p[s.key] || 0))));
+    const x = t => left + (t - start) / WINDOW_MS * (w - left - right);
+    const y = v => top + (1 - v / max) * (h - top - bottom);
+
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4;
+      svg.append(el("line", {x1: left, x2: w - right, y1: y(v), y2: y(v), stroke: i ? "var(--grid)" : "var(--axis)"}));
+      svg.append(el("text", {x: left - 6, y: y(v) + 4, "text-anchor": "end"}, fmt(v)));
+    }
+    for (const [ago, anchor] of [[60, "start"], [30, "middle"], [0, "end"]]) {
+      svg.append(el("text", {x: x(end - ago * 1000), y: h - 4, "text-anchor": anchor}, ago ? `-${ago}s` : "now"));
+    }
+    for (const s of series) {
+      let d = "", pen = false;
+      for (const [i, p] of samples.entries()) {
+        if (p[s.key] === null) { pen = false; continue; }
+        const alone = !pen && (i + 1 === samples.length || samples[i + 1][s.key] === null);
+        if (alone) svg.append(el("circle", {cx: x(p.t), cy: y(p[s.key]), r: 2, fill: s.color}));
+        d += `${pen ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[s.key]).toFixed(1)}`;
+        pen = true;
+      }
+      svg.append(el("path", {d, fill: "none", stroke: s.color, "stroke-width": 2,
+                             "stroke-linejoin": "round", "stroke-linecap": "round"}));
+      const last = samples[samples.length - 1];
+      if (last[s.key] !== null) {
+        svg.append(el("circle", {cx: x(last.t), cy: y(last[s.key]), r: 4, fill: s.color,
+                                 stroke: "var(--surface)", "stroke-width": 2}));
+      }
+    }
+
+    const p = cursor === null ? null : samples[cursor];
+    if (!p || p.t < start) { tip.style.display = "none"; return; }
+    svg.append(el("line", {x1: x(p.t), x2: x(p.t), y1: top, y2: h - bottom, stroke: "var(--ink-2)"}));
+    tip.replaceChildren();
+    const when = document.createElement("div");
+    when.className = "muted";
+    when.textContent = clock(p.t);
+    tip.append(when);
+    for (const s of series) {
+      const row = document.createElement("div"), key = document.createElement("span"),
+            value = document.createElement("b"), name = document.createElement("span");
+      key.className = "key"; key.style.background = s.color;
+      value.textContent = fmt(p[s.key]); name.textContent = s.name; name.className = "muted";
+      row.append(key, value, name);
+      tip.append(row);
+    }
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    tip.style.left = (x(p.t) + 10 + tw > w ? x(p.t) - tw - 10 : x(p.t) + 10) + "px";
+  }
+
+  box.addEventListener("pointermove", e => {
+    if (!samples.length) return;
+    const r = box.getBoundingClientRect(), end = samples[samples.length - 1].t;
+    const t = end - WINDOW_MS + (e.clientX - r.left - 40) / (r.width - 48) * WINDOW_MS;
+    cursor = samples.reduce((best, p, i) => Math.abs(p.t - t) < Math.abs(samples[best].t - t) ? i : best, 0);
+    draw();
+  });
+  box.addEventListener("pointerleave", () => { cursor = null; draw(); });
+  box.addEventListener("blur", () => { cursor = null; draw(); });
+  box.addEventListener("keydown", e => {
+    const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    if (!step || !samples.length) return;
+    e.preventDefault();
+    cursor = Math.min(samples.length - 1, Math.max(0, (cursor === null ? samples.length - 1 : cursor) + step));
+    draw();
+  });
+  // Keep the cursor on the same sample when old ones are dropped.
+  return {draw, shift: n => { if (cursor !== null) cursor = cursor - n < 0 ? null : cursor - n; }};
+}
+
+function legend(id, series) {
+  for (const s of series) {
+    const item = document.createElement("span"), key = document.createElement("span");
+    key.className = "key"; key.style.background = s.color;
+    item.append(key, s.name);
+    $(id).append(item);
+  }
+}
+
+const tps = [{key: "outRate", name: "output", color: "var(--series-1)"},
+             {key: "promptRate", name: "prompt computed", color: "var(--series-2)"}];
+const req = [{key: "running", name: "running", color: "var(--series-1)"},
+             {key: "waiting", name: "waiting", color: "var(--series-2)"}];
+const kv = [{key: "used", name: "used blocks", color: "var(--series-1)"},
+            {key: "cached", name: "cached blocks", color: "var(--series-2)"}];
+legend("l-tps", tps);
+legend("l-req", req);
+const charts = [chart("c-kv", kv), chart("c-tps", tps), chart("c-req", req),
+                chart("c-hit", [{key: "hit", name: "hit rate %", color: "var(--series-1)"}], {max: 100})];
+
+const parts = [["used", "held by sequences", "var(--series-1)"],
+               ["cached", "held only by the prefix cache", "var(--series-2)"],
+               ["free", "free", "var(--track)"]];
+const meter = {};
+for (const [key, name, color] of parts) {
+  const bar = document.createElement("span");
+  bar.style.background = color;
+  $("meter").append(bar);
+  const item = document.createElement("span"), sw = document.createElement("span"), text = document.createElement("span");
+  sw.className = "swatch"; sw.style.background = color;
+  item.append(sw, text);
+  $("kv-legend").append(item);
+  meter[key] = {bar, text, name};
+}
+
+// Raw snapshots of the last few seconds. Rates are taken over a span of these
+// rather than between neighbours, which would be too jagged to read.
+const history = [];
+const RATE_MS = 2000, HIT_MS = 10000;
+function since(ms, s) {
+  return history.find(h => h.time_ms >= s.time_ms - ms);
+}
+
+function receive(s) {
+  // Counters that go backwards mean the server restarted.
+  const newest = history[history.length - 1];
+  if (newest && (s.generated_tokens < newest.generated_tokens || s.time_ms < newest.time_ms)) {
+    history.length = 0;
+    samples.length = 0;
+  }
+  history.push(s);
+  while (history[0].time_ms < s.time_ms - HIT_MS) history.shift();
+
+  const rate = k => {
+    const from = since(RATE_MS, s), dt = (s.time_ms - from.time_ms) / 1000;
+    return dt > 0 ? (s[k] - from[k]) / dt : null;
+  };
+  const from = since(HIT_MS, s), looked = s.prefix_lookup_tokens - from.prefix_lookup_tokens;
+  const sample = {
+    t: s.time_ms, outRate: rate("generated_tokens"), promptRate: rate("prompt_tokens"),
+    running: s.running, waiting: s.waiting, used: s.blocks_used, cached: s.blocks_cached,
+    // No lookups in the span means there is no rate, not a rate of zero.
+    hit: looked > 0 ? 100 * (s.prefix_hit_tokens - from.prefix_hit_tokens) / looked : null,
+  };
+  samples.push(sample);
+  let dropped = 0;
+  while (samples.length && samples[0].t < sample.t - WINDOW_MS) { samples.shift(); dropped++; }
+  charts.forEach(c => { c.shift(dropped); c.draw(); });
+
+  $("model").textContent = s.model;
+  $("t-rate").textContent = fmt(sample.outRate);
+  $("n-rate").textContent = `${s.generated_tokens.toLocaleString("en-US")} tokens since start`;
+  $("t-batch").textContent = s.batch_size;
+  $("n-batch").textContent = `${s.running} running, ${s.preemptions} preemptions`;
+  $("t-queue").textContent = s.waiting;
+  $("t-hit").textContent = s.prefix_lookup_tokens > 0
+    ? fmt(100 * s.prefix_hit_tokens / s.prefix_lookup_tokens) + "%" : "–";
+  $("n-hit").textContent = s.prefix_lookup_tokens > 0
+    ? `of prompt tokens since start, ${s.prefix_evictions} blocks evicted` : "no lookups yet";
+
+  const counts = {used: s.blocks_used, cached: s.blocks_cached, free: s.blocks_free};
+  for (const k in meter) {
+    meter[k].bar.style.flexGrow = counts[k];
+    meter[k].bar.style.display = counts[k] ? "" : "none";
+    meter[k].text.textContent = `${meter[k].name}: ${counts[k].toLocaleString("en-US")}`;
+  }
+  $("meter").setAttribute("aria-label", parts.map(p => `${counts[p[0]]} blocks ${p[1]}`).join(", "));
+
+  if (document.querySelector("details").open) table();
+}
+
+function table() {
+  $("rows").replaceChildren(...samples.slice(-20).reverse().map(p => {
+    const tr = document.createElement("tr");
+    for (const v of [clock(p.t), fmt(p.outRate), fmt(p.promptRate), p.running, p.waiting, p.used, p.cached, fmt(p.hit)]) {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.append(td);
+    }
+    return tr;
+  }));
+}
+document.querySelector("details").addEventListener("toggle", table);
+addEventListener("resize", () => charts.forEach(c => c.draw()));
+
+function connect() {
+  const source = new EventSource("dashboard/events");
+  source.onopen = () => { $("status").className = "live"; $("status-text").textContent = "live"; };
+  source.onmessage = e => receive(JSON.parse(e.data));
+  source.onerror = () => {
+    $("status").className = "";
+    $("status-text").textContent = "disconnected, retrying";
+    // EventSource gives up after an error response, so start again ourselves.
+    if (source.readyState === EventSource.CLOSED) setTimeout(connect, 2000);
+  };
+}
+connect();
+</script>
+</body>
+</html>
