@@ -80,3 +80,10 @@ Appended as choices are made.
    attention code serves the flat reference cache and the paged one.
 9. **Reference check by including `run.c`.** `scripts/reference/dump.c` compiles
    llama2.c unchanged and dumps logits, instead of patching a copy of it.
+10. **Block layout is block, layer, position.** A block holds 16 positions
+    (configurable) for every layer, so one block id per layer-independent table
+    entry is enough and a span inside a block is contiguous.
+11. **The block pool is not thread-safe.** Exactly one goroutine (the scheduler,
+    or the naive engine) allocates and frees, which avoids locks on the hot path.
+12. **`Extend` is all or nothing** and is where copy-on-write happens, so the
+    scheduler learns about exhaustion before any computation starts.

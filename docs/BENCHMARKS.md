@@ -46,3 +46,16 @@ prompts, including Unicode, on each checkpoint.
 
 Logits are not bit-identical because the two sum dot products in a different
 order.
+
+## Cost of paged attention (phase 3)
+
+`go test -run '^$' -bench Attention -count 3 ./internal/model`: one attention
+layer of the 15M shape for one token at position 256, random weights, shuffled
+16-position blocks.
+
+| KV layout  | ns/op, three runs |
+|------------|-------------------|
+| contiguous | 446520, 461527, 473423 |
+| paged      | 461857, 485357, 464111 |
+
+The difference is within run-to-run noise.

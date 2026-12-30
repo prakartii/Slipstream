@@ -104,7 +104,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Step 0: scaffold, docs, CI
 - [x] Phase 1: tensor and tokenizer (tests pass; real-tokenizer ids are compared with llama2.c in Phase 2)
 - [x] Phase 2: model forward pass; matches llama2.c tokens on all four checkpoints
-- [ ] Phase 3: paged KV cache and paged attention
+- [x] Phase 3: paged KV cache; paged attention is bit-identical to contiguous
 - [ ] Phase 4: naive server
 - [ ] Phase 5: continuous batching
 - [ ] Phase 6: prefix caching
