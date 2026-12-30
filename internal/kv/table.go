@@ -98,6 +98,21 @@ func (t *Table) Truncate(n int) {
 	t.blocks, t.n = t.blocks[:keep], n
 }
 
+// Adopt replaces full block i with id, a block holding the same keys and
+// values, so that duplicates can be freed. Only full blocks can be replaced:
+// they are never written again.
+func (t *Table) Adopt(i int, id BlockID) {
+	if i < 0 || i >= t.n/t.pool.cfg.BlockSize {
+		panic("kv: only full blocks can be replaced")
+	}
+	if t.blocks[i] == id {
+		return
+	}
+	t.pool.Retain(id)
+	t.pool.Release(t.blocks[i])
+	t.blocks[i] = id
+}
+
 // Fork returns a second table over the same blocks. The two diverge as they are
 // extended.
 func (t *Table) Fork() *Table {
