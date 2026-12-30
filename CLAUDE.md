@@ -23,6 +23,7 @@ See `docs/ARCHITECTURE.md` for the data flow and the decision log.
 | `internal/baseline`  | naive engine: one request at a time, no batching, no prefix cache |
 | `internal/server`    | OpenAI-compatible HTTP API, SSE, health, metrics, dashboard |
 | `internal/metrics`   | counters, gauges, histograms in Prometheus text format |
+| `cmd/bench`          | benchmark matrix runner and table generator |
 | `internal/loadgen`   | open-loop and closed-loop load generation |
 | `cmd/slipstream`     | server binary |
 | `cmd/loadgen`        | load generator binary |
@@ -68,6 +69,10 @@ go run ./cmd/slipstream generate -prompt "Once upon a time"
 go run ./cmd/slipstream serve                    # continuous batching, 127.0.0.1:8080
 go run ./cmd/slipstream serve -mode naive        # the baseline
 go run ./cmd/slipstream serve -fake              # no weights needed
+go run ./cmd/loadgen -concurrency 8 -requests 64 # drive a running server
+go run ./cmd/bench run -out benchmarks/results/15M.json
+go run ./cmd/bench report -in benchmarks/results/15M.json
+sh scripts/bench_scheduling.sh 3                 # policy and chunking matrix
 sh scripts/reference/run.sh 260K 15M             # compare with llama2.c (WSL on Windows)
 SLIPSTREAM_ALL_MODELS=1 go test ./internal/model # golden tests incl. 42M and 110M
 ```
@@ -113,7 +118,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 5: continuous batching (`serve -mode batch`, the default)
 - [x] Phase 6: prefix caching (`-prefix-cache`, on by default)
 - [x] Phase 7: FCFS/SPF and chunked prefill (`-policy`, `-prefill-chunk`)
-- [ ] Phase 8: observability and load generator
+- [x] Phase 8: `/metrics`, slog, `cmd/loadgen`, `cmd/bench`
 - [ ] Phase 9: benchmark and analysis
 - [ ] Phase 10: robustness
 - [ ] Phase 11: live dashboard

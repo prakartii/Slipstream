@@ -139,3 +139,14 @@ Appended as choices are made.
     keeps tests deterministic.
 30. **Decoding tokens are not charged to the chunk budget.** The budget bounds
     prompt work per iteration; every decoding sequence always advances.
+31. **Metrics are written by hand** (about 150 lines) rather than pulling in a
+    client library. Gauges and counters are read from `Engine.Stats` at scrape
+    time; only latency histograms live in the server.
+32. **One stream event per token,** even when its text is being held back, so a
+    client can measure inter-token latency.
+33. **Load is generated over HTTP with exact-length token prompts.** The ids are
+    random; the cost of a forward pass does not depend on them. Open-loop
+    latency is measured from the scheduled arrival time, so a slow server cannot
+    hide queueing by slowing the generator.
+34. **Each benchmark cell gets a fresh server process** and one unmeasured
+    warm-up request, and cells run in a shuffled order each repetition.
