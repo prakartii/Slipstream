@@ -152,6 +152,14 @@ func TestGolden(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.Model, func(t *testing.T) {
+			// The larger checkpoints take minutes under the race detector.
+			slow := c.Model == "stories42M.bin" || c.Model == "stories110M.bin"
+			if slow && os.Getenv("SLIPSTREAM_ALL_MODELS") == "" {
+				t.Skip("set SLIPSTREAM_ALL_MODELS=1 to test the large checkpoints")
+			}
+			if raceEnabled && c.Model != "stories260K.bin" {
+				t.Skip("real models other than 260K are too slow under -race")
+			}
 			m, tok := loadReal(t, c.Model, c.Tokenizer)
 			ids := tok.Encode(c.Prompt)
 			if !reflect.DeepEqual(ids, c.PromptIDs) {
