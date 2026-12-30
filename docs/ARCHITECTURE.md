@@ -1,0 +1,65 @@
+# Architecture
+
+This document describes the target design. `CLAUDE.md` records which parts are
+already built.
+
+## Components and data flow
+
+```
+                HTTP  (OpenAI-style /v1/completions, /v1/chat/completions)
+                  |                                     ^  SSE tokens
+                  v                                     |
+        +-------------------+      tokenizer      +-----------+
+        |      server       |-------------------->|  detok +  |
+        | limits, timeouts  |                     |  stop     |
+        +---------+---------+                     +-----^-----+
+                  | engine.Engine                       |
+        +---------+-----------------------------+       | token events
+        |                                       |       |
+        v                                       v       |
+  +-----------+                     +-------------------+--------+
+  | baseline  |                     |  sched (one goroutine)     |
+  | one at a  |                     |  waiting -> running        |
+  | time      |                     |  admit / preempt / retire  |
+  +-----+-----+                     +----+----------+-------+----+
+        |                                |          |       |
+        |                         blocks |   lookup |       | sampler
+        |                                v          v       v
+        |                          +---------+  +--------+
+        +------------------------->|   kv    |<-| prefix |
+        |                          | blocks, |  | hash + |
+        |                          | tables  |  | LRU    |
+        |                          +----^----+  +--------+
+        |                               | K/V through block tables
+        v                               |
+  +-------------------------------------+---------+
+  | engine.Backend:  model.Model  |  engine.Fake  |
+  +-------------------+---------------------------+
+                      v
+                   tensor  (worker pool, batched matmul)
+```
+
+One scheduler iteration:
+
+1. Drop cancelled requests and free their blocks.
+2. Admit waiting requests while blocks and batch slots allow.
+3. Build one batch: one token per decoding sequence, plus a (possibly chunked)
+   piece of each prefilling prompt.
+4. Reserve KV positions in each sequence's block table.
+5. Run one batched forward pass.
+6. Sample, stream tokens, and retire finished sequences immediately.
+
+## Decisions
+
+Appended as choices are made.
+
+1. **Two interfaces, not one.** `engine.Engine` is what the server calls
+   (submit a request, receive token events). `engine.Backend` is the forward
+   pass underneath it, implemented by the real model and by a weightless
+   deterministic fake. Faking the forward pass, rather than the whole engine,
+   means CI exercises the real scheduler, block manager, prefix cache and server.
+2. **Row-major float32 everywhere, pure Go.** No cgo and no assembly in the
+   core. Speed is limited by what the Go compiler emits for scalar code.
+3. **Standard library only**, including tests.
+4. **Lint with staticcheck** rather than golangci-lint: one pinned tool, run the
+   same way locally and in CI.
