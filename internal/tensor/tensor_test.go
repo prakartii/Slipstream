@@ -184,6 +184,23 @@ func TestSiLUMul(t *testing.T) {
 	}
 }
 
+func TestAddScaled(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	for n := 0; n <= 19; n++ {
+		dst, src := randomMatrix(rng, 1, n).Data, randomMatrix(rng, 1, n).Data
+		want := make([]float32, n)
+		for i := range want {
+			want[i] = dst[i] + 0.3*src[i]
+		}
+		AddScaled(dst, 0.3, src)
+		for i := range want {
+			if !near(dst[i], want[i], 1e-6) {
+				t.Fatalf("length %d index %d: %v, want %v", n, i, dst[i], want[i])
+			}
+		}
+	}
+}
+
 func TestMulBatchesMatchesSeparateProducts(t *testing.T) {
 	rng := rand.New(rand.NewSource(5))
 	p := NewPool(4)

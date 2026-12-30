@@ -62,10 +62,20 @@ func Add(dst, src []float32) {
 	}
 }
 
-// AddScaled sets dst[i] += scale * src[i].
+// AddScaled sets dst[i] += scale * src[i]. It is the inner loop of attention,
+// hence unrolled; the operations are elementwise, so unrolling does not change
+// any result.
 func AddScaled(dst []float32, scale float32, src []float32) {
 	src = src[:len(dst)]
-	for i := range dst {
+	i := 0
+	for ; i+4 <= len(dst); i += 4 {
+		d, x := dst[i:i+4:i+4], src[i:i+4:i+4]
+		d[0] += scale * x[0]
+		d[1] += scale * x[1]
+		d[2] += scale * x[2]
+		d[3] += scale * x[3]
+	}
+	for ; i < len(dst); i++ {
 		dst[i] += scale * src[i]
 	}
 }
