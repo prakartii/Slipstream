@@ -93,7 +93,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 ## Current status / next steps
 
 - [x] Step 0: scaffold, docs, CI
-- [ ] Phase 1: tensor and tokenizer
+- [x] Phase 1: tensor and tokenizer (tests pass; real-tokenizer ids are compared with llama2.c in Phase 2)
 - [ ] Phase 2: model forward pass (contiguous KV)
 - [ ] Phase 3: paged KV cache and paged attention
 - [ ] Phase 4: naive server

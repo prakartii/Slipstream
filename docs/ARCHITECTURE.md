@@ -63,3 +63,11 @@ Appended as choices are made.
 3. **Standard library only**, including tests.
 4. **Lint with staticcheck** rather than golangci-lint: one pinned tool, run the
    same way locally and in CI.
+5. **One dot kernel for batched and unbatched matmul.** `MulBatch` loops over
+   weight rows on the outside and calls the same four-lane dot product for each
+   input, so a batched result is bit-identical to a solo one. Kernels sharing
+   weight loads across two or four inputs were measured on the development
+   machine and were not faster at hidden-layer sizes, so they were not used.
+6. **Dynamic chunking in the worker pool.** The development CPU mixes
+   performance and efficiency cores, so static equal splits would wait for the
+   slowest core.
