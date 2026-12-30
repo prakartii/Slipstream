@@ -24,6 +24,7 @@ func generate(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	mf.register(fs)
 	prompt := fs.String("prompt", "Once upon a time", "text to continue")
 	maxTokens := fs.Int("n", 128, "tokens to generate")
+	blockSize := fs.Int("block-size", 16, "token positions per KV cache block")
 	ignoreEOS := fs.Bool("ignore-eos", false, "keep generating past end of sequence")
 	fs.Float64Var(&temperature, "temperature", 0, "0 selects greedy decoding")
 	fs.Float64Var(&topP, "top-p", 0, "nucleus sampling threshold")
@@ -34,6 +35,9 @@ func generate(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			return nil
 		}
 		return err
+	}
+	if *blockSize < 1 {
+		return fmt.Errorf("-block-size must be positive")
 	}
 	sp.Temperature, sp.TopP = float32(temperature), float32(topP)
 
@@ -50,7 +54,16 @@ func generate(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return fmt.Errorf("prompt (%d tokens) plus -n %d exceeds the model's sequence length %d", len(ids), *maxTokens, cfg.SeqLen)
 	}
 	runner := m.NewRunner(pool)
-	cache := kv.NewContiguous(cfg.Layers, cfg.KVDim(), cfg.SeqLen)
+	blocks, err := kv.NewBlockPool(kv.PoolConfig{
+		Blocks:    (cfg.SeqLen + *blockSize - 1) / *blockSize,
+		BlockSize: *blockSize,
+		Layers:    cfg.Layers,
+		KVDim:     cfg.KVDim(),
+	})
+	if err != nil {
+		return err
+	}
+	cache := kv.NewTable(blocks)
 	s := sampler.New(sp)
 
 	fmt.Fprint(stdout, *prompt)
@@ -60,6 +73,9 @@ func generate(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	prev := ids[len(ids)-1]
 	for generated < *maxTokens {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := cache.Extend(len(input)); err != nil {
 			return err
 		}
 		logits, err := runner.Forward([]model.Segment{{Cache: cache, Pos: pos, Tokens: input}})
