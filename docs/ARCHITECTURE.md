@@ -87,3 +87,21 @@ Appended as choices are made.
     or the naive engine) allocates and frees, which avoids locks on the hot path.
 12. **`Extend` is all or nothing** and is where copy-on-write happens, so the
     scheduler learns about exhaustion before any computation starts.
+13. **Both engines share the end-of-sequence rule.** `Request.Judge` decides
+    what each sampled token means (EOS, stop condition, length), so the naive
+    engine and the scheduler cannot drift apart. A conformance suite runs
+    against both.
+14. **Engine sends never block.** A response channel is buffered for
+    `max_tokens + 1` events, so a slow client cannot stall the engine.
+15. **Stop strings are watched in the engine step.** The server passes a
+    `Stop(token)` function, so a sequence is retired in the iteration that
+    completes a stop string instead of after a later cancellation.
+16. **Chat messages are concatenated.** TinyStories checkpoints are base models
+    with no chat format; message contents are joined with newlines and the
+    model continues the text.
+17. **HTTP defaults follow OpenAI** (temperature 1, top_p 1). A request without
+    a seed gets `-seed + request number`, so a run can be reproduced. An
+    explicit `max_tokens` beyond the limit is rejected; an omitted one takes
+    what fits.
+18. **`ignore_eos` and `top_k` are extensions**; the former gives benchmarks
+    outputs of a fixed length.

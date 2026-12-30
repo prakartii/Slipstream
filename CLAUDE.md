@@ -17,6 +17,7 @@ See `docs/ARCHITECTURE.md` for the data flow and the decision log.
 | `internal/sampler`   | greedy / temperature / top-k / top-p with a per-request seeded RNG |
 | `internal/kv`        | block allocator, block tables, refcounts, copy-on-write |
 | `internal/prefix`    | prefix cache over chained block hashes, LRU eviction |
+| `internal/enginetest`| behaviour tests shared by every engine |
 | `internal/engine`    | `Engine` (server-facing) and `Backend` (forward pass) contracts, `Fake` backend |
 | `internal/sched`     | continuous-batching scheduler (one goroutine) |
 | `internal/baseline`  | naive engine: one request at a time, no batching, no prefix cache |
@@ -64,6 +65,8 @@ Models and reference comparison:
 ```sh
 sh scripts/fetch_model.sh 260K 15M 42M 110M      # or scripts\fetch_model.ps1
 go run ./cmd/slipstream generate -prompt "Once upon a time"
+go run ./cmd/slipstream serve -mode naive        # HTTP on 127.0.0.1:8080
+go run ./cmd/slipstream serve -fake              # no weights needed
 sh scripts/reference/run.sh 260K 15M             # compare with llama2.c (WSL on Windows)
 SLIPSTREAM_ALL_MODELS=1 go test ./internal/model # golden tests incl. 42M and 110M
 ```
@@ -105,7 +108,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 1: tensor and tokenizer (tests pass; real-tokenizer ids are compared with llama2.c in Phase 2)
 - [x] Phase 2: model forward pass; matches llama2.c tokens on all four checkpoints
 - [x] Phase 3: paged KV cache; paged attention is bit-identical to contiguous
-- [ ] Phase 4: naive server
+- [x] Phase 4: naive server (`serve -mode naive`)
 - [ ] Phase 5: continuous batching
 - [ ] Phase 6: prefix caching
 - [ ] Phase 7: scheduling policies and chunked prefill
