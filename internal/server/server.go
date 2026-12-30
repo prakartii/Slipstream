@@ -64,19 +64,23 @@ type Server struct {
 	opts     Options
 	requests atomic.Int64
 	draining atomic.Bool
+	metrics  serverMetrics
 }
 
 // New returns a server for eng, which must use the vocabulary of tok.
 func New(eng engine.Engine, tok *tokenizer.Tokenizer, opts Options) *Server {
 	opts.setDefaults()
-	return &Server{eng: eng, tok: tok, opts: opts}
+	s := &Server{eng: eng, tok: tok, opts: opts}
+	s.initMetrics()
+	return s
 }
 
 // Handler returns the HTTP routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/completions", s.handleCompletions)
-	mux.HandleFunc("POST /v1/chat/completions", s.handleChat)
+	mux.HandleFunc("POST /v1/completions", s.counted(s.handleCompletions))
+	mux.HandleFunc("POST /v1/chat/completions", s.counted(s.handleChat))
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("GET /health", s.handleHealth)
 	return mux
@@ -127,6 +131,29 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	}
 	return nil
 }
+
+// counted records the status of each response.
+func (s *Server) counted(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		h(rec, r)
+		s.metrics.countStatus(rec.status)
+	}
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer, which it
+// needs to flush and to set write deadlines.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	if s.draining.Load() {

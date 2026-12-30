@@ -154,15 +154,22 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, c *commonReque
 		events:       events,
 		text:         newDetokenizer(s.tok, ids[len(ids)-1], c.Stop),
 		promptTokens: len(ids),
+		start:        start,
 	}
 	if c.Stream {
 		out.stream(w, format, base, c.StreamOptions != nil && c.StreamOptions.IncludeUsage)
 	} else {
 		out.whole(w, format, base)
 	}
+	elapsed := time.Since(start)
+	s.metrics.duration.Observe(elapsed.Seconds())
+	if out.final.Err != nil {
+		s.opts.Logger.Error("generation failed", "id", id, "error", out.final.Err)
+	}
 	s.opts.Logger.Info("request done", "id", id, "prompt_tokens", len(ids),
+		"ttft", out.ttft,
 		"completion_tokens", out.final.CompletionTokens, "cached_tokens", out.final.CachedTokens,
-		"finish", out.final.Finish, "stream", c.Stream, "duration", time.Since(start))
+		"finish", out.final.Finish, "stream", c.Stream, "duration", elapsed)
 }
 
 // format builds the response shapes of one endpoint.
@@ -216,11 +223,27 @@ type exchange struct {
 	text         *detokenizer
 	promptTokens int
 	final        engine.Event
+
+	start, lastToken time.Time
+	ttft             time.Duration
 }
 
-// next returns the following piece of text. done is true once the final event
-// has arrived, and out.final then holds it.
-func (x *exchange) next() (text string, done bool) {
+// observe records the latency of a token that has just arrived.
+func (x *exchange) observe() {
+	now := time.Now()
+	if x.lastToken.IsZero() {
+		x.ttft = now.Sub(x.start)
+		x.server.metrics.ttft.Observe(x.ttft.Seconds())
+	} else {
+		x.server.metrics.interToken.Observe(now.Sub(x.lastToken).Seconds())
+	}
+	x.lastToken = now
+}
+
+// next returns the following piece of text, which may be empty even when a
+// token arrived. done is true once the final event has arrived, and x.final
+// then holds it.
+func (x *exchange) next() (text string, token, done bool) {
 	var ev engine.Event
 	var ok bool
 	select {
@@ -234,17 +257,19 @@ func (x *exchange) next() (text string, done bool) {
 		ev = engine.Event{Finish: engine.FinishError, Err: errors.New("engine closed the stream early")}
 	}
 	if ev.HasToken {
+		token = true
+		x.observe()
 		text = x.text.Push(ev.Token)
 		x.final.CompletionTokens++
 	}
 	if ev.Finish == "" {
-		return text, false
+		return text, token, false
 	}
 	x.final = ev
 	if !x.text.Stopped() {
 		text += x.text.Flush()
 	}
-	return text, true
+	return text, token, true
 }
 
 // failure maps an abnormal ending to an HTTP status and error.
@@ -275,7 +300,7 @@ func (x *exchange) usage() *usage {
 func (x *exchange) whole(w http.ResponseWriter, f format, base response) {
 	var sb strings.Builder
 	for {
-		text, done := x.next()
+		text, _, done := x.next()
 		sb.WriteString(text)
 		if done {
 			break
@@ -323,9 +348,11 @@ func (x *exchange) stream(w http.ResponseWriter, f format, base response, withUs
 		send(first)
 	}
 	for !broken {
-		text, done := x.next()
+		text, token, done := x.next()
 		if !done {
-			if text != "" {
+			// One chunk per token, even while a character or a possible stop
+			// string is being held back, so clients can time every token.
+			if token || text != "" {
 				send(f.chunk(base, text, nil))
 			}
 			continue

@@ -423,3 +423,34 @@ func TestShutdownCancelsAfterGrace(t *testing.T) {
 	}
 	waitServed(t, served)
 }
+
+func TestMetrics(t *testing.T) {
+	s := start(t, engine.FakeConfig{}, 8, Options{})
+	decode(t, post(t, context.Background(), s.url+"/v1/completions", `{"prompt":"a","max_tokens":5,"temperature":0}`), 200)
+	post(t, context.Background(), s.url+"/v1/completions", `{`)
+	enginetest.WaitIdle(t, s.eng)
+
+	resp, err := http.Get(s.url + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Errorf("content type %q", ct)
+	}
+	for _, line := range []string{
+		`slipstream_http_responses_total{code="200"} 1`,
+		`slipstream_http_responses_total{code="400"} 1`,
+		`slipstream_sequences_finished_total{reason="length"} 1`,
+		`slipstream_generated_tokens_total 5`,
+		`slipstream_kv_blocks{state="used"} 0`,
+		`slipstream_time_to_first_token_seconds_count 1`,
+		`slipstream_inter_token_seconds_count 4`,
+		`slipstream_request_duration_seconds_count 1`,
+	} {
+		if !strings.Contains(string(body), "\n"+line+"\n") {
+			t.Errorf("missing %q in:\n%s", line, body)
+		}
+	}
+}
