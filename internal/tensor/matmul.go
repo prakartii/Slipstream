@@ -50,22 +50,12 @@ func MulBatches(p *Pool, products ...Product) {
 	if batch == 0 || rows == 0 {
 		return
 	}
-	perRow := batch * cols
-	grain := rows
-	if perRow > 0 {
-		grain = (minChunkMACs + perRow - 1) / perRow
-	}
-	// The serial case avoids allocating a closure on the hot path.
-	if p.Size() == 1 || rows <= grain {
+	grain, serial := p.grain(rows, batch*cols)
+	if serial {
 		for _, m := range products {
 			mulRows(m.Dst, m.W, m.X, 0, m.W.Rows)
 		}
 		return
-	}
-	// Aim for several chunks per goroutine so dynamic claiming can balance
-	// cores of different speeds.
-	if even := rows / (4 * p.Size()); even > grain {
-		grain = even
 	}
 	// Each product's rows follow the previous one's in a single range.
 	p.For(rows, grain, func(lo, hi int) {
@@ -76,6 +66,25 @@ func MulBatches(p *Pool, products ...Product) {
 			lo, hi = lo-m.W.Rows, hi-m.W.Rows
 		}
 	})
+}
+
+// grain chooses how many output rows one goroutine takes at a time, when each
+// costs perRow multiply-adds. serial means the loop is not worth splitting,
+// which also lets the caller avoid allocating a closure on a hot path.
+func (p *Pool) grain(rows, perRow int) (grain int, serial bool) {
+	grain = rows
+	if perRow > 0 {
+		grain = (minChunkMACs + perRow - 1) / perRow
+	}
+	if p.Size() == 1 || rows <= grain {
+		return grain, true
+	}
+	// Aim for several chunks per goroutine so dynamic claiming can balance
+	// cores of different speeds.
+	if even := rows / (4 * p.Size()); even > grain {
+		grain = even
+	}
+	return grain, false
 }
 
 func mulRows(dst, w, x Matrix, lo, hi int) {
