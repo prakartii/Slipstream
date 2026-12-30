@@ -71,3 +71,12 @@ Appended as choices are made.
 6. **Dynamic chunking in the worker pool.** The development CPU mixes
    performance and efficiency cores, so static equal splits would wait for the
    slowest core.
+7. **One forward-pass shape for prefill and decode.** A batch is a list of
+   segments (cache, position, new tokens). Decoding is a one-token segment and
+   prefill a many-token one, and both go through the same matmuls, so the naive
+   baseline gets batched prefill too and is not handicapped.
+8. **Attention sees storage as spans.** The model asks a cache for the
+   contiguous run of keys and values starting at a position, so the same
+   attention code serves the flat reference cache and the paged one.
+9. **Reference check by including `run.c`.** `scripts/reference/dump.c` compiles
+   llama2.c unchanged and dumps logits, instead of patching a copy of it.

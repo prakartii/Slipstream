@@ -59,6 +59,15 @@ $env:PATH = "$HOME\tools\w64devkit\bin;$HOME\tools\go\bin;$env:PATH"
 go test -race ./...
 ```
 
+Models and reference comparison:
+
+```sh
+sh scripts/fetch_model.sh 260K 15M 42M 110M      # or scripts\fetch_model.ps1
+go run ./cmd/slipstream generate -prompt "Once upon a time"
+sh scripts/reference/run.sh 260K 15M             # compare with llama2.c (WSL on Windows)
+SLIPSTREAM_ALL_MODELS=1 go test ./internal/model # golden tests incl. 42M and 110M
+```
+
 Tests must not need downloaded weights. Tests that do are skipped when the
 file under `models/` is absent.
 
@@ -94,7 +103,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 
 - [x] Step 0: scaffold, docs, CI
 - [x] Phase 1: tensor and tokenizer (tests pass; real-tokenizer ids are compared with llama2.c in Phase 2)
-- [ ] Phase 2: model forward pass (contiguous KV)
+- [x] Phase 2: model forward pass; matches llama2.c tokens on all four checkpoints
 - [ ] Phase 3: paged KV cache and paged attention
 - [ ] Phase 4: naive server
 - [ ] Phase 5: continuous batching
