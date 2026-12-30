@@ -3,6 +3,7 @@ package model
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -177,6 +178,9 @@ func NewRandom(cfg Config, seed int64) (*Model, error) {
 
 // Write stores the model as a checkpoint that Read accepts.
 func (m *Model) Write(w io.Writer) error {
+	if m.quant != nil {
+		return errors.New("model: cannot write a quantized model")
+	}
 	c := m.cfg
 	vocab := int32(c.VocabSize)
 	if !c.SharedOutput {

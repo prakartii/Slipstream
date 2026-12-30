@@ -12,6 +12,8 @@ type Model struct {
 	w   weights
 	// Rotary tables, SeqLen rows of HeadSize/2 angles.
 	cos, sin []float32
+	// quant, when set, replaces the matrices in w, whose data is then dropped.
+	quant *quantWeights
 }
 
 func newModel(cfg Config, w weights) *Model {

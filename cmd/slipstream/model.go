@@ -14,12 +14,14 @@ import (
 type modelFlags struct {
 	model, tokenizer string
 	threads          int
+	int8             bool
 }
 
 func (f *modelFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.model, "model", "models/stories15M.bin", "llama2.c checkpoint")
 	fs.StringVar(&f.tokenizer, "tokenizer", "models/tokenizer.bin", "llama2.c tokenizer.bin")
 	fs.IntVar(&f.threads, "threads", runtime.GOMAXPROCS(0), "goroutines used by matrix kernels")
+	fs.BoolVar(&f.int8, "int8", false, "quantize the weights to 8 bits")
 }
 
 func (f *modelFlags) load() (*model.Model, *tokenizer.Tokenizer, error) {
@@ -30,6 +32,9 @@ func (f *modelFlags) load() (*model.Model, *tokenizer.Tokenizer, error) {
 	tok, err := tokenizer.Load(f.tokenizer, m.Config().VocabSize)
 	if err != nil {
 		return nil, nil, err
+	}
+	if f.int8 {
+		m = m.Quantize()
 	}
 	return m, tok, nil
 }

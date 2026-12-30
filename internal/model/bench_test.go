@@ -45,8 +45,16 @@ func BenchmarkForward(b *testing.B) {
 	m := testModel(b, cfg)
 	pool := tensor.NewPool(runtime.GOMAXPROCS(0))
 	defer pool.Close()
-	for _, batch := range []int{1, 8, 32} {
-		b.Run(fmt.Sprintf("batch=%d", batch), func(b *testing.B) {
+	quantized := m.Quantize()
+	for _, c := range []struct {
+		weights string
+		batch   int
+	}{{"float32", 1}, {"float32", 8}, {"float32", 32}, {"int8", 1}, {"int8", 8}, {"int8", 32}} {
+		m, batch := m, c.batch
+		if c.weights == "int8" {
+			m = quantized
+		}
+		b.Run(fmt.Sprintf("%s/batch=%d", c.weights, batch), func(b *testing.B) {
 			r := m.NewRunner(pool)
 			segs := make([]Segment, batch)
 			for i := range segs {

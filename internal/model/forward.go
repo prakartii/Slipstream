@@ -32,6 +32,8 @@ type Runner struct {
 	last, logits                       buffer
 	// rows locates each batch row in its segment.
 	rows []row
+	// qx holds the quantized inputs of the current products.
+	qx tensor.Quantized
 }
 
 type row struct {
@@ -85,7 +87,11 @@ func (r *Runner) Forward(segments []Segment) ([][]float32, error) {
 
 	x := r.x.matrix(n, cfg.Dim)
 	for i, rw := range r.rows {
-		copy(x.Row(i), m.w.embed.Row(rw.token))
+		if m.quant != nil {
+			m.quant.embed.Dequantize(x.Row(i), rw.token)
+		} else {
+			copy(x.Row(i), m.w.embed.Row(rw.token))
+		}
 	}
 	for l := range m.w.layers {
 		r.attention(l, x)
@@ -113,7 +119,7 @@ func (r *Runner) Forward(segments []Segment) ([][]float32, error) {
 		}
 	}
 	logits := r.logits.matrix(wanted, cfg.VocabSize)
-	tensor.MulBatch(r.pool, logits, m.w.output, last)
+	r.multiply(last, projection{logits, m.w.output, m.quantOutput()})
 	j = 0
 	for i, s := range segments {
 		if !s.NoLogits {
@@ -145,10 +151,8 @@ func (r *Runner) attention(layer int, x tensor.Matrix) {
 	norm := r.norm.matrix(n, cfg.Dim)
 	r.normalize(norm, x, lw.attnNorm)
 	q, k, v := r.q.matrix(n, cfg.Dim), r.k.matrix(n, kvDim), r.v.matrix(n, kvDim)
-	tensor.MulBatches(r.pool,
-		tensor.Product{Dst: q, W: lw.wq, X: norm},
-		tensor.Product{Dst: k, W: lw.wk, X: norm},
-		tensor.Product{Dst: v, W: lw.wv, X: norm})
+	ql := m.quantLayer(layer)
+	r.multiply(norm, projection{q, lw.wq, &ql.wq}, projection{k, lw.wk, &ql.wk}, projection{v, lw.wv, &ql.wv})
 
 	// All keys and values are stored before any attention runs, so that tokens
 	// of one prompt can attend to the ones before them in the same batch.
@@ -176,7 +180,7 @@ func (r *Runner) attention(layer int, x tensor.Matrix) {
 	})
 
 	out := r.out.matrix(n, cfg.Dim)
-	tensor.MulBatch(r.pool, out, lw.wo, att)
+	r.multiply(att, projection{out, lw.wo, &ql.wo})
 	tensor.Add(x.Data, out.Data)
 }
 
@@ -220,16 +224,15 @@ func (r *Runner) feedForward(layer int, x tensor.Matrix) {
 	norm := r.norm.matrix(n, cfg.Dim)
 	r.normalize(norm, x, lw.ffnNorm)
 	h1, h3 := r.h1.matrix(n, cfg.HiddenDim), r.h3.matrix(n, cfg.HiddenDim)
-	tensor.MulBatches(r.pool,
-		tensor.Product{Dst: h1, W: lw.w1, X: norm},
-		tensor.Product{Dst: h3, W: lw.w3, X: norm})
+	ql := r.m.quantLayer(layer)
+	r.multiply(norm, projection{h1, lw.w1, &ql.w1}, projection{h3, lw.w3, &ql.w3})
 	r.pool.For(n, rowGrain, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			tensor.SiLUMul(h1.Row(i), h1.Row(i), h3.Row(i))
 		}
 	})
 	out := r.out.matrix(n, cfg.Dim)
-	tensor.MulBatch(r.pool, out, lw.w2, h1)
+	r.multiply(h1, projection{out, lw.w2, &ql.w2})
 	tensor.Add(x.Data, out.Data)
 }
 
