@@ -26,6 +26,8 @@ type serveConfig struct {
 	blockSize         int
 	maxBatch, blocks  int
 	prefixCache       bool
+	policy            string
+	prefillChunk      int
 	maxQueue          int
 	maxTokens         int
 	timeout           time.Duration
@@ -43,6 +45,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.IntVar(&c.maxBatch, "max-batch", 32, "batch mode: sequences running at once")
 	fs.IntVar(&c.blocks, "blocks", 0, "batch mode: KV pool size in blocks (0: up to 256 MiB)")
 	fs.BoolVar(&c.prefixCache, "prefix-cache", true, "batch mode: share the KV blocks of common prompt prefixes")
+	fs.StringVar(&c.policy, "policy", "fcfs", "batch mode: admission order, fcfs or spf (shortest prompt first)")
+	fs.IntVar(&c.prefillChunk, "prefill-chunk", 0, "batch mode: most prompt tokens computed per iteration (0: no limit)")
 	fs.BoolVar(&c.fake, "fake", false, "serve a weightless fake model, for trying the server without downloads")
 	fs.DurationVar(&c.fakeDelay, "fake-delay", 20*time.Millisecond, "latency of each fake forward pass")
 	fs.IntVar(&c.blockSize, "block-size", 16, "token positions per KV cache block")
@@ -109,7 +113,14 @@ func (c *serveConfig) engine(b engine.Backend) (engine.Engine, error) {
 	case "naive":
 		return baseline.New(b, baseline.Config{BlockSize: c.blockSize, MaxQueue: c.maxQueue})
 	case "batch":
-		return sched.New(b, sched.Config{BlockSize: c.blockSize, MaxQueue: c.maxQueue, MaxBatch: c.maxBatch, Blocks: c.blocks, PrefixCache: c.prefixCache})
+		policy, err := sched.ParsePolicy(c.policy)
+		if err != nil {
+			return nil, err
+		}
+		return sched.New(b, sched.Config{
+			BlockSize: c.blockSize, MaxQueue: c.maxQueue, MaxBatch: c.maxBatch, Blocks: c.blocks,
+			PrefixCache: c.prefixCache, Policy: policy, PrefillChunk: c.prefillChunk,
+		})
 	default:
 		return nil, fmt.Errorf("unknown -mode %q", c.mode)
 	}
