@@ -131,3 +131,81 @@ What this shows:
 
 The defaults stay FCFS without chunking: the right setting depends on whether
 first-token or inter-token latency matters more.
+
+## Profiling and optimisation (phase 9)
+
+Profiles were taken with `go test -cpuprofile` on `BenchmarkForward` (one decode
+step of the whole model at the shape of stories15M, random weights, sequences 64
+tokens long) and `BenchmarkPrefill` (one 192-token prompt). Each before/after
+pair below comes from two builds run alternately, three rounds.
+
+### Where the time goes
+
+`tensor.Dot` was 83% of CPU time in the decode profile and 78% in the prefill
+profile. That is the arithmetic itself, so the first attempt was a faster
+kernel. None was found. Single thread, 288-wide inputs, billions of
+multiply-adds per second:
+
+| Kernel | GMAC/s |
+|---|---|
+| dot product, 4 accumulators (kept) | 0.86 - 0.93 |
+| dot product, 8 accumulators | 0.78 - 0.84 |
+| dot product, 6 accumulators | 0.73 - 0.79 |
+| block of 2 rows x 2 inputs | 0.55 - 0.58 |
+| block of 4 rows x 1 input | 0.48 - 0.50 |
+
+Building with `GOAMD64=v3` did not help either. Without SIMD instructions, which
+pure Go can only reach through assembly, this is the ceiling here.
+
+### The real bottleneck: synchronisation
+
+With one request, going from 6 threads to 20 gained nothing (1 thread: 47
+tokens/s; 6: 93; 14: 92; 20: 90). The matmuls are small, so each parallel loop
+spends much of its time waking goroutines and waiting for the last one.
+
+**Fix: fewer synchronisation points.** The Q, K and V projections now run in one
+parallel loop instead of three, and the two feed-forward projections in one
+instead of two (`tensor.MulBatches`). Decoded tokens/s:
+
+| Batch | Before (three runs) | After (three runs) |
+|------:|---------------------|--------------------|
+| 1  | 113.1, 112.4, 105.6 | 117.6, 115.5, 116.8 |
+| 8  | 280.6, 279.0, 279.3 | 312.0, 289.5, 297.6 |
+| 32 | 366.8, 365.8, 360.1 | 371.1, 382.8, 374.9 |
+
+A modest gain, about 3-10%, at no extra CPU.
+
+**A larger gain that was rejected.** Letting idle workers spin briefly before
+sleeping raised single-request decoding from 111-120 to 169-174 tokens/s (+45%),
+batch 8 from about 292 to 333-345 and batch 32 from 362-374 to 385-398. But CPU
+use of the process went from about 2.6 cores to about 18, mostly inside the Go
+scheduler (`runtime.lock2`, `osyield`). Burning seven times the CPU is a bad
+trade for a server, and it would distort any benchmark that shares the machine
+with a load generator, so it was not shipped. Milder variants either gave no
+gain or still doubled CPU use.
+
+### Attention value accumulation
+
+`tensor.AddScaled`, the inner loop that sums values weighted by attention, was
+unrolled four times. Prefill went from 909, 907, 924 to 943, 975, 939 tokens/s
+(about 4%). The change in the one-token attention benchmark was within noise.
+
+### Hot-path benchmarks
+
+Raw output of the current code is in
+[benchmarks/results/go-bench-hot-paths.txt](../benchmarks/results/go-bench-hot-paths.txt):
+
+```sh
+go test -run '^$' -bench 'MulBatch|ExtendReset|Attention|Forward|Prefill' \
+  -benchmem -count 3 ./internal/tensor ./internal/kv ./internal/model
+```
+
+- **Matmul** (32000 x 288, the output layer): 3.5 GMAC/s for one input, 6.4 for
+  a batch of 8, 6.8 for 32. This is why batching pays: the weights are read from
+  memory once per batch.
+- **Attention**: contiguous and paged remain within noise of each other.
+- **Allocator**: growing a sequence to 32 blocks and releasing them takes about
+  1.4 µs, against about 9 ms for a decode step.
+
+The speeds in the phase 2 and phase 3 sections above were measured before these
+changes.

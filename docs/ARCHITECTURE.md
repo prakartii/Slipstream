@@ -150,3 +150,6 @@ Appended as choices are made.
     hide queueing by slowing the generator.
 34. **Each benchmark cell gets a fresh server process** and one unmeasured
     warm-up request, and cells run in a shuffled order each repetition.
+35. **Idle workers sleep; they do not spin.** Spinning was measured to be up to
+    45% faster for a single request at about seven times the CPU (see
+    BENCHMARKS.md). Related matmuls share one parallel loop instead.

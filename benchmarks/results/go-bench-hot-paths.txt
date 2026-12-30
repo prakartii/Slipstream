@@ -1,0 +1,57 @@
+goos: windows
+goarch: amd64
+pkg: github.com/prakartii/Slipstream/internal/tensor
+cpu: 13th Gen Intel(R) Core(TM) i7-13700H
+BenchmarkMulBatch/768x288/batch=1-20         	    8898	    112536 ns/op	         1.965 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=1-20         	   10000	    102831 ns/op	         2.151 GMAC/s	     209 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=1-20         	   10000	    102493 ns/op	         2.158 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=8-20         	    3588	    329083 ns/op	         5.377 GMAC/s	     210 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=8-20         	    3160	    325635 ns/op	         5.434 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=8-20         	    3861	    327142 ns/op	         5.409 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=32-20        	     891	   1294633 ns/op	         5.467 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=32-20        	     956	   1257167 ns/op	         5.630 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/768x288/batch=32-20        	     993	   1203384 ns/op	         5.882 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=1-20       	     404	   2571000 ns/op	         3.585 GMAC/s	     233 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=1-20       	     472	   2612633 ns/op	         3.527 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=1-20       	     453	   2622053 ns/op	         3.515 GMAC/s	     208 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=8-20       	     100	  11761175 ns/op	         6.269 GMAC/s	     262 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=8-20       	      97	  11220520 ns/op	         6.571 GMAC/s	     212 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=8-20       	     100	  11511141 ns/op	         6.405 GMAC/s	     209 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=32-20      	      26	  42911904 ns/op	         6.873 GMAC/s	     225 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=32-20      	      25	  44879528 ns/op	         6.571 GMAC/s	     212 B/op	       3 allocs/op
+BenchmarkMulBatch/32000x288/batch=32-20      	      25	  42782700 ns/op	         6.893 GMAC/s	     216 B/op	       3 allocs/op
+PASS
+ok  	github.com/prakartii/Slipstream/internal/tensor	24.714s
+goos: windows
+goarch: amd64
+pkg: github.com/prakartii/Slipstream/internal/kv
+cpu: 13th Gen Intel(R) Core(TM) i7-13700H
+BenchmarkExtendReset-20    	  877250	      1377 ns/op	     129 B/op	       0 allocs/op
+BenchmarkExtendReset-20    	  823017	      1338 ns/op	     137 B/op	       0 allocs/op
+BenchmarkExtendReset-20    	  822884	      1369 ns/op	     137 B/op	       0 allocs/op
+PASS
+ok  	github.com/prakartii/Slipstream/internal/kv	6.643s
+goos: windows
+goarch: amd64
+pkg: github.com/prakartii/Slipstream/internal/model
+cpu: 13th Gen Intel(R) Core(TM) i7-13700H
+BenchmarkAttention/contiguous-20         	    3544	    327724 ns/op	   13232 B/op	      15 allocs/op
+BenchmarkAttention/contiguous-20         	    3859	    327005 ns/op	   13233 B/op	      15 allocs/op
+BenchmarkAttention/contiguous-20         	    3778	    323959 ns/op	   13232 B/op	      15 allocs/op
+BenchmarkAttention/paged-20              	    3217	    336384 ns/op	   13232 B/op	      15 allocs/op
+BenchmarkAttention/paged-20              	    3574	    361891 ns/op	   13232 B/op	      15 allocs/op
+BenchmarkAttention/paged-20              	    3852	    347557 ns/op	   13232 B/op	      15 allocs/op
+BenchmarkForward/batch=1-20              	     121	   8983567 ns/op	       111.3 tok/s	   32291 B/op	     142 allocs/op
+BenchmarkForward/batch=1-20              	     138	   9786917 ns/op	       102.2 tok/s	   32101 B/op	     142 allocs/op
+BenchmarkForward/batch=1-20              	     100	  10128213 ns/op	        98.73 tok/s	   32553 B/op	     142 allocs/op
+BenchmarkForward/batch=8-20              	      42	  29146812 ns/op	       274.5 tok/s	  203518 B/op	     394 allocs/op
+BenchmarkForward/batch=8-20              	      39	  28553815 ns/op	       280.2 tok/s	  205606 B/op	     394 allocs/op
+BenchmarkForward/batch=8-20              	      39	  28909892 ns/op	       276.7 tok/s	  205603 B/op	     394 allocs/op
+BenchmarkForward/batch=32-20             	      12	  84405692 ns/op	       379.1 tok/s	 1057048 B/op	    1277 allocs/op
+BenchmarkForward/batch=32-20             	      12	  87892292 ns/op	       364.1 tok/s	 1057141 B/op	    1278 allocs/op
+BenchmarkForward/batch=32-20             	      13	  82528238 ns/op	       387.7 tok/s	 1027714 B/op	    1277 allocs/op
+BenchmarkPrefill-20                      	       5	 213111680 ns/op	       901.0 tok/s	 6138004 B/op	    7040 allocs/op
+BenchmarkPrefill-20                      	       5	 222987080 ns/op	       861.1 tok/s	 6138004 B/op	    7040 allocs/op
+BenchmarkPrefill-20                      	       5	 224013380 ns/op	       857.1 tok/s	 6138001 B/op	    7040 allocs/op
+PASS
+ok  	github.com/prakartii/Slipstream/internal/model	32.284s
