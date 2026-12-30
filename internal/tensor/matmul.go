@@ -14,41 +14,68 @@ func MulVec(p *Pool, dst []float32, w Matrix, x []float32) {
 		Matrix{Rows: 1, Cols: len(x), Data: x})
 }
 
-// MulBatch multiplies the weight matrix w by a batch of input vectors: each row
-// of dst is w applied to the matching row of x. That is, x is batch x w.Cols,
-// dst is batch x w.Rows, and dst[b][i] = dot(w[i], x[b]).
+// Product is one batched matrix multiplication: each row of Dst is W applied to
+// the matching row of X. X is batch x W.Cols, Dst is batch x W.Rows, and
+// Dst[b][i] = dot(W[i], X[b]). Dst must not overlap W or X.
+type Product struct {
+	Dst, W, X Matrix
+}
+
+// MulBatch multiplies the weight matrix w by a batch of input vectors. See
+// Product for the shapes.
 //
 // The outer loop is over the rows of w, so the weights are streamed from memory
 // once for the whole batch rather than once per input. Output rows of w are
-// split across the pool. dst must not overlap w or x.
+// split across the pool.
 func MulBatch(p *Pool, dst, w, x Matrix) {
-	dst.check("dst")
-	w.check("w")
-	x.check("x")
-	if x.Cols != w.Cols || dst.Cols != w.Rows || dst.Rows != x.Rows {
-		panic(fmt.Sprintf("tensor: MulBatch shapes dst %dx%d, w %dx%d, x %dx%d",
-			dst.Rows, dst.Cols, w.Rows, w.Cols, x.Rows, x.Cols))
+	MulBatches(p, Product{dst, w, x})
+}
+
+// MulBatches computes several independent products over the same batch in one
+// parallel loop. The pool then synchronises once instead of once per product,
+// which matters when each is small. All W must have the same number of columns.
+func MulBatches(p *Pool, products ...Product) {
+	rows, batch, cols := 0, 0, 0
+	for i, m := range products {
+		m.Dst.check("dst")
+		m.W.check("w")
+		m.X.check("x")
+		if m.X.Cols != m.W.Cols || m.Dst.Cols != m.W.Rows || m.Dst.Rows != m.X.Rows ||
+			(i > 0 && (m.X.Rows != batch || m.W.Cols != cols)) {
+			panic(fmt.Sprintf("tensor: MulBatch shapes dst %dx%d, w %dx%d, x %dx%d",
+				m.Dst.Rows, m.Dst.Cols, m.W.Rows, m.W.Cols, m.X.Rows, m.X.Cols))
+		}
+		rows, batch, cols = rows+m.W.Rows, m.X.Rows, m.W.Cols
 	}
-	batch := x.Rows
-	if batch == 0 || w.Rows == 0 {
+	if batch == 0 || rows == 0 {
 		return
 	}
-	perRow := batch * w.Cols
-	grain := w.Rows
+	perRow := batch * cols
+	grain := rows
 	if perRow > 0 {
 		grain = (minChunkMACs + perRow - 1) / perRow
 	}
 	// The serial case avoids allocating a closure on the hot path.
-	if p.Size() == 1 || w.Rows <= grain {
-		mulRows(dst, w, x, 0, w.Rows)
+	if p.Size() == 1 || rows <= grain {
+		for _, m := range products {
+			mulRows(m.Dst, m.W, m.X, 0, m.W.Rows)
+		}
 		return
 	}
 	// Aim for several chunks per goroutine so dynamic claiming can balance
 	// cores of different speeds.
-	if even := w.Rows / (4 * p.Size()); even > grain {
+	if even := rows / (4 * p.Size()); even > grain {
 		grain = even
 	}
-	p.For(w.Rows, grain, func(lo, hi int) { mulRows(dst, w, x, lo, hi) })
+	// Each product's rows follow the previous one's in a single range.
+	p.For(rows, grain, func(lo, hi int) {
+		for _, m := range products {
+			if lo < m.W.Rows && hi > 0 {
+				mulRows(m.Dst, m.W, m.X, max(lo, 0), min(hi, m.W.Rows))
+			}
+			lo, hi = lo-m.W.Rows, hi-m.W.Rows
+		}
+	})
 }
 
 func mulRows(dst, w, x Matrix, lo, hi int) {

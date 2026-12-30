@@ -183,3 +183,31 @@ func TestSiLUMul(t *testing.T) {
 		t.Fatalf("SiLUMul = %v, want [0 %v]", dst, want)
 	}
 }
+
+func TestMulBatchesMatchesSeparateProducts(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	p := NewPool(4)
+	defer p.Close()
+	// Row counts chosen so that chunk boundaries fall inside and across
+	// products, and the total is large enough to run in parallel.
+	const batch, cols = 9, 96
+	x := randomMatrix(rng, batch, cols)
+	var products []Product
+	var want []Matrix
+	for _, rows := range []int{96, 1, 48, 301} {
+		w := randomMatrix(rng, rows, cols)
+		dst := Matrix{Rows: batch, Cols: rows, Data: make([]float32, batch*rows)}
+		products = append(products, Product{dst, w, x})
+		ref := Matrix{Rows: batch, Cols: rows, Data: make([]float32, batch*rows)}
+		mulRows(ref, w, x, 0, rows)
+		want = append(want, ref)
+	}
+	MulBatches(p, products...)
+	for k, m := range products {
+		for i, v := range m.Dst.Data {
+			if v != want[k].Data[i] {
+				t.Fatalf("product %d index %d: %v, want %v", k, i, v, want[k].Data[i])
+			}
+		}
+	}
+}

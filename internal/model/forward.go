@@ -145,9 +145,10 @@ func (r *Runner) attention(layer int, x tensor.Matrix) {
 	norm := r.norm.matrix(n, cfg.Dim)
 	r.normalize(norm, x, lw.attnNorm)
 	q, k, v := r.q.matrix(n, cfg.Dim), r.k.matrix(n, kvDim), r.v.matrix(n, kvDim)
-	tensor.MulBatch(r.pool, q, lw.wq, norm)
-	tensor.MulBatch(r.pool, k, lw.wk, norm)
-	tensor.MulBatch(r.pool, v, lw.wv, norm)
+	tensor.MulBatches(r.pool,
+		tensor.Product{Dst: q, W: lw.wq, X: norm},
+		tensor.Product{Dst: k, W: lw.wk, X: norm},
+		tensor.Product{Dst: v, W: lw.wv, X: norm})
 
 	// All keys and values are stored before any attention runs, so that tokens
 	// of one prompt can attend to the ones before them in the same batch.
@@ -219,8 +220,9 @@ func (r *Runner) feedForward(layer int, x tensor.Matrix) {
 	norm := r.norm.matrix(n, cfg.Dim)
 	r.normalize(norm, x, lw.ffnNorm)
 	h1, h3 := r.h1.matrix(n, cfg.HiddenDim), r.h3.matrix(n, cfg.HiddenDim)
-	tensor.MulBatch(r.pool, h1, lw.w1, norm)
-	tensor.MulBatch(r.pool, h3, lw.w3, norm)
+	tensor.MulBatches(r.pool,
+		tensor.Product{Dst: h1, W: lw.w1, X: norm},
+		tensor.Product{Dst: h3, W: lw.w3, X: norm})
 	r.pool.For(n, rowGrain, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			tensor.SiLUMul(h1.Row(i), h1.Row(i), h3.Row(i))
