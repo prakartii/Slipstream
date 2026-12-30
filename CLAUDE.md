@@ -65,7 +65,8 @@ Models and reference comparison:
 ```sh
 sh scripts/fetch_model.sh 260K 15M 42M 110M      # or scripts\fetch_model.ps1
 go run ./cmd/slipstream generate -prompt "Once upon a time"
-go run ./cmd/slipstream serve -mode naive        # HTTP on 127.0.0.1:8080
+go run ./cmd/slipstream serve                    # continuous batching, 127.0.0.1:8080
+go run ./cmd/slipstream serve -mode naive        # the baseline
 go run ./cmd/slipstream serve -fake              # no weights needed
 sh scripts/reference/run.sh 260K 15M             # compare with llama2.c (WSL on Windows)
 SLIPSTREAM_ALL_MODELS=1 go test ./internal/model # golden tests incl. 42M and 110M
@@ -109,7 +110,7 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 2: model forward pass; matches llama2.c tokens on all four checkpoints
 - [x] Phase 3: paged KV cache; paged attention is bit-identical to contiguous
 - [x] Phase 4: naive server (`serve -mode naive`)
-- [ ] Phase 5: continuous batching
+- [x] Phase 5: continuous batching (`serve -mode batch`, the default)
 - [ ] Phase 6: prefix caching
 - [ ] Phase 7: scheduling policies and chunked prefill
 - [ ] Phase 8: observability and load generator

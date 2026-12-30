@@ -105,3 +105,16 @@ Appended as choices are made.
     what fits.
 18. **`ignore_eos` and `top_k` are extensions**; the former gives benchmarks
     outputs of a fixed length.
+19. **A sequence is its token history plus how much of it is in KV.** Each
+    iteration computes `history[stored:]`, so prefill, decode, chunked prefill
+    and recomputation after preemption are one operation.
+20. **Preemption recomputes.** When the pool runs out, the youngest sequence
+    gives up its blocks and returns to the queue in arrival order, keeping its
+    tokens and sampler state, so its output is unchanged. Swapping blocks out to
+    host memory is pointless on a CPU.
+21. **No deadlock, no starvation.** `Submit` rejects a request that could not
+    fit in the pool by itself, admission is first come first served, and only
+    sequences younger than the one that needs a block are preempted for it, so
+    the oldest request always progresses.
+22. **Admission keeps headroom** of one block per running sequence, to avoid
+    admitting a request only to preempt it on the next iteration.
