@@ -209,3 +209,135 @@ go test -run '^$' -bench 'MulBatch|ExtendReset|Attention|Forward|Prefill' \
 
 The speeds in the phase 2 and phase 3 sections above were measured before these
 changes.
+
+## Server benchmark: naive vs batching vs prefix cache vs chunked prefill (phase 9)
+
+```sh
+go run ./cmd/bench run -out benchmarks/results/15M.json
+go run ./cmd/bench report -in benchmarks/results/15M.json
+```
+
+Four server configurations, each adding one feature: `naive` (one request at a
+time), `batch` (continuous batching), `batch+prefix` (plus the prefix cache) and
+`batch+prefix+chunk` (plus prefill in chunks of 64 tokens). Each cell is a fresh
+server process, one warm-up request, then 64 requests in a closed loop over HTTP
+with 1, 8 or 32 clients. The whole matrix ran five times in shuffled order (120
+cells, about an hour), on AC power. The load generator runs on the same machine
+as the server.
+
+Raw results: [15M.json](../benchmarks/results/15M.json) and
+[15M.records.jsonl.gz](../benchmarks/results/15M.records.jsonl.gz) (every
+request). "Longest gap" is the largest time between two tokens of one request,
+the median over repetitions of each cell's maximum.
+
+Model stories15M.bin (SHA-256 `cd590644d963...`), 13th Gen Intel(R) Core(TM) i7-13700H, windows/amd64, 20 logical CPUs, 15.7 GB, go1.27.5, commit c96a361, 2026-12-31 02:05.
+64 requests per cell, 5 repetitions. Values are the median over repetitions with the range in
+parentheses; latencies in milliseconds.
+
+### Shared prompts
+
+144 prompt tokens, the first 128 common to all requests with one of 4 prefixes; 48 generated tokens.
+
+| Clients | Configuration | Output tok/s | TTFT p50 | TTFT p99 | Inter-token p99 | Longest gap | E2E p50 | E2E p99 |
+|--------:|---------------|---|---|---|---|---|---|---|
+| 1 | naive | 79 (70-102) | 179 (171-184) | 222 (220-231) | 15 (8-17) | 21 (18-29) | 604 (467-691) | 742 (545-788) |
+| 1 | batch | 78 (76-90) | 176 (174-189) | 226 (205-493) | 15 (15-17) | 26 (19-78) | 613 (493-632) | 760 (709-1201) |
+| 1 | batch+prefix | 99 (86-138) | 38 (28-45) | 182 (78-409) | 15 (10-16) | 21 (19-29) | 481 (324-582) | 654 (598-854) |
+| 1 | batch+prefix+chunk | 101 (84-136) | 38 (29-44) | 221 (200-251) | 15 (10-17) | 23 (18-32) | 470 (332-581) | 713 (626-756) |
+| 8 | naive | 81 (79-88) | 4217 (3586-4422) | 4784 (4602-5779) | 14 (14-16) | 19 (17-28) | 4644 (3883-4877) | 5273 (5014-6134) |
+| 8 | batch | 137 (126-140) | 1259 (1201-1620) | 1351 (1232-1915) | 47 (41-61) | 1158 (1067-1729) | 2790 (2730-2988) | 2913 (2847-3342) |
+| 8 | batch+prefix | 222 (207-225) | 177 (165-185) | 1182 (1125-1980) | 42 (37-47) | 1017 (964-1750) | 1589 (1420-1746) | 2702 (2609-3616) |
+| 8 | batch+prefix+chunk | 214 (208-238) | 81 (68-83) | 1673 (1537-1905) | 105 (91-116) | 118 (109-153) | 1644 (1414-1719) | 3248 (3129-3399) |
+| 32 | naive | 91 (79-100) | 14550 (13984-17917) | 19014 (15317-20779) | 14 (10-17) | 29 (19-46) | 14913 (14119-18305) | 19406 (15584-21231) |
+| 32 | batch | 148 (107-155) | 4890 (4861-7657) | 5700 (5316-7872) | 268 (255-353) | 5519 (5103-7862) | 9851 (9642-14235) | 11086 (10371-14675) |
+| 32 | batch+prefix | 207 (147-218) | 678 (654-757) | 4568 (4240-6960) | 132 (115-281) | 4294 (4049-6717) | 5473 (5278-6721) | 9541 (8792-14133) |
+| 32 | batch+prefix+chunk | 204 (188-207) | 1036 (1019-1234) | 7742 (7488-8219) | 171 (157-244) | 180 (162-260) | 6438 (6212-7221) | 12856 (12602-14253) |
+
+### Unique prompts
+
+144 prompt tokens; 48 generated tokens.
+
+| Clients | Configuration | Output tok/s | TTFT p50 | TTFT p99 | Inter-token p99 | Longest gap | E2E p50 | E2E p99 |
+|--------:|---------------|---|---|---|---|---|---|---|
+| 1 | naive | 77 (74-107) | 177 (151-190) | 302 (206-485) | 15 (9-21) | 38 (21-120) | 604 (435-660) | 743 (689-1008) |
+| 1 | batch | 86 (69-179) | 171 (44-186) | 228 (221-309) | 14 (9-16) | 33 (18-64) | 552 (177-692) | 714 (659-761) |
+| 1 | batch+prefix | 80 (68-100) | 176 (169-189) | 231 (219-292) | 16 (9-19) | 31 (28-43) | 575 (469-710) | 813 (617-863) |
+| 1 | batch+prefix+chunk | 76 (65-98) | 203 (171-211) | 251 (238-643) | 15 (11-16) | 25 (20-134) | 634 (468-743) | 789 (744-1195) |
+| 8 | naive | 83 (79-109) | 4100 (3206-4433) | 4769 (3430-4955) | 14 (8-15) | 19 (17-32) | 4506 (3493-4857) | 5192 (3717-5458) |
+| 8 | batch | 138 (111-143) | 1244 (1225-1801) | 1335 (1270-2279) | 70 (40-111) | 1162 (1105-2076) | 2781 (2682-3235) | 3289 (2811-4239) |
+| 8 | batch+prefix | 137 (110-142) | 1239 (1218-1887) | 1413 (1312-1969) | 44 (40-102) | 1230 (1132-1767) | 2746 (2699-3367) | 3054 (2838-4361) |
+| 8 | batch+prefix+chunk | 130 (125-133) | 398 (353-411) | 1653 (1582-2009) | 131 (109-220) | 189 (119-401) | 2897 (2667-2931) | 4106 (3986-5040) |
+| 32 | naive | 80 (67-96) | 18665 (15103-20983) | 19238 (15992-23790) | 14 (13-24) | 29 (16-60) | 19083 (15408-21497) | 19591 (16286-24300) |
+| 32 | batch | 147 (117-153) | 4985 (4959-5270) | 5441 (5314-8279) | 259 (255-271) | 5244 (5141-8092) | 10038 (9909-11907) | 10760 (10219-14330) |
+| 32 | batch+prefix | 147 (146-153) | 5098 (4824-5428) | 5485 (5332-5705) | 272 (240-310) | 5226 (5155-5507) | 10283 (9651-10425) | 10590 (10365-10861) |
+| 32 | batch+prefix+chunk | 150 (143-166) | 3448 (3324-3491) | 8533 (7489-9314) | 165 (153-188) | 171 (160-231) | 9462 (8221-9610) | 15125 (13127-15880) |
+
+### Reading the results
+
+**How steady the numbers are.** Repetitions 2 to 4 agree closely for nearly
+every cell. The first cells of repetition 1 ran about 15% slow, and repetition 5
+was disturbed, with cells from 0.71 to 1.39 times their median. That is where
+the wide ranges come from; the medians are not much affected.
+
+One cell is a clear outlier: `batch`, unique prompts, 1 client, repetition 2 ran
+at 179 tokens/s against 69-104 in the other four, with a median inter-token time
+of 3.0 ms against 6-11 ms. All its requests succeeded with full outputs. The
+likely cause is that single-request speed depends on how quickly sleeping
+threads are woken (see the spinning experiment above), which varies with the
+processor's power state, but this was not verified.
+
+**Batching raises throughput 1.6-1.8x, not more.** With unique prompts it goes
+from 83 to 138 tokens/s at 8 clients and from 80 to 147 at 32. The gain comes
+from reading the weights once per batch, and it matches the matmul benchmark:
+the output layer does 3.5 GMAC/s for one input and 6.4 for eight, 1.8x. It is
+capped by memory and arithmetic on this CPU, so 32 clients give no more
+throughput than 8 while waiting about four times as long for a first token.
+Each request here is 144 prompt tokens and 48 generated, so most of the work is
+prefill.
+
+**Most of the naive server's latency is queueing.** At 32 clients the median
+time to first token is 14.5-18.7 s naive against about 4.9 s batched. The naive
+server has the best inter-token latency in the table (14 ms) for the same
+reason: while it decodes one request it does nothing else.
+
+**The prefix cache pays off only for shared prefixes, and costs nothing
+measurable otherwise.** With shared prompts, median time to first token falls
+from 176 to 38 ms at 1 client, 1259 to 177 ms at 8 and 4890 to 678 ms at 32, and
+throughput at 8 clients rises from 137 to 222 tokens/s (2.7x naive). With unique
+prompts, `batch` and `batch+prefix` are the same within noise.
+
+The tail stays high (p99 1.2 s at 8 clients, 4.6 s at 32) because the cache is
+cold for the first wave: requests admitted together with the same new prefix
+each compute it ([decision 26](ARCHITECTURE.md)). With 32 clients that wave is
+half of the 64 requests, so only about 54% of prompt tokens come from the cache,
+against 79% at 8 clients. A longer run would show a higher hit rate than this.
+
+**Without chunking, decoding stalls for seconds.** A wave of new requests is
+prefilled in one pass, and every sequence that is decoding waits for it: the
+longest gap is about 1.2 s at 8 clients and 4-5 s at 32. Chunked prefill cuts it
+to 0.12-0.19 s.
+
+**p99 inter-token latency hides this, and can get worse with chunking.** At 8
+clients with unique prompts, chunking raises p99 from 44 to 131 ms while cutting
+the longest gap from 1230 to 189 ms. Without chunking the stalls are so rare
+(about 0.3% of gaps exceed 100 ms) that the 99th percentile does not see them.
+With chunking the same work is spread over many iterations, so about 11% of gaps
+exceed 100 ms. Many short pauses replace a few long ones. Which is better
+depends on the application.
+
+**Chunking trades first-token latency in both directions.** With unique prompts
+the median improves (1239 to 398 ms at 8 clients, 5098 to 3448 ms at 32),
+because early requests in a wave no longer wait for the whole wave. The last
+ones pay: p99 time to first token rises from 5.5 to 8.5 s at 32 clients and p99
+end-to-end from 10.6 to 15.1 s. With shared prompts at 32 clients even the
+median gets worse (678 to 1036 ms). At 1 client with unique prompts it adds
+about 27 ms to the first token, since a 144-token prompt takes three passes
+instead of one.
+
+### Summary
+
+On this machine and workload, continuous batching is worth 1.6-1.8x throughput
+and the prefix cache a further 1.4-1.6x when prompts share most of their text.
+Chunked prefill adds no throughput; it is a latency trade-off, and it stays off
+by default. All of these are small-model, CPU, pure-Go figures: optimised
+engines are far faster in absolute terms.
