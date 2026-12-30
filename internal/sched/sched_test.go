@@ -378,6 +378,12 @@ func TestStress(t *testing.T) {
 		cfg := Config{MaxBatch: 1 + rng.Intn(16), BlockSize: 1 + rng.Intn(16), MaxQueue: 1000}
 		cfg.Blocks = (96+cfg.BlockSize-1)/cfg.BlockSize + rng.Intn(60)
 		cfg.PrefixCache = round%2 == 1
+		if round%3 != 0 {
+			cfg.PrefillChunk = 1 + rng.Intn(24)
+		}
+		if round%4 >= 2 {
+			cfg.Policy, cfg.MaxSkips = ShortestPromptFirst, 1+rng.Intn(20)
+		}
 		s := newChecked(t, fake, cfg)
 
 		var wg sync.WaitGroup
@@ -432,6 +438,7 @@ func TestStress(t *testing.T) {
 		if finished != 120 {
 			t.Errorf("round %d: %d requests finished, want 120", round, finished)
 		}
+		t.Logf("round %d: chunk %d, %v", round, cfg.PrefillChunk, cfg.Policy)
 		t.Logf("round %d: batch %d, block %d x %d, cache %v, %d preemptions, %d cached tokens, %d evictions, finished %v",
 			round, cfg.MaxBatch, cfg.BlockSize, cfg.Blocks, cfg.PrefixCache, st.Preemptions, st.PrefixHitTokens, st.PrefixEvictions, st.Finished)
 	}

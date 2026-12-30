@@ -32,6 +32,40 @@ type Config struct {
 	// PrefixCache shares the KV blocks of common prompt prefixes between
 	// requests.
 	PrefixCache bool
+	// Policy chooses which waiting request is admitted next, default FCFS.
+	Policy Policy
+	// MaxSkips bounds how often ShortestPromptFirst may pass over the oldest
+	// waiting request before it must be admitted next, default 64.
+	MaxSkips int
+	// PrefillChunk caps the prompt tokens computed in one iteration, so that
+	// long prompts do not delay sequences that are decoding. Zero means no cap.
+	PrefillChunk int
+}
+
+// Policy is an admission order.
+type Policy int
+
+const (
+	// FCFS serves requests in arrival order: admission, and the prefill budget
+	// when PrefillChunk is set.
+	FCFS Policy = iota
+	// ShortestPromptFirst prefers the request with the fewest prompt tokens to
+	// compute, for both.
+	ShortestPromptFirst
+)
+
+var policyNames = map[Policy]string{FCFS: "fcfs", ShortestPromptFirst: "spf"}
+
+func (p Policy) String() string { return policyNames[p] }
+
+// ParsePolicy converts "fcfs" or "spf".
+func ParsePolicy(s string) (Policy, error) {
+	for p, name := range policyNames {
+		if s == name {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("sched: unknown policy %q (want fcfs or spf)", s)
 }
 
 func (c *Config) setDefaults(m model.Config) {
@@ -48,6 +82,9 @@ func (c *Config) setDefaults(m model.Config) {
 	}
 	if c.MaxQueue <= 0 {
 		c.MaxQueue = 256
+	}
+	if c.MaxSkips <= 0 {
+		c.MaxSkips = 64
 	}
 }
 
@@ -101,6 +138,15 @@ type sequence struct {
 	admitted     bool // has been admitted before
 	cachedTokens int  // prompt tokens found in the cache at first admission
 	indexed      int  // full blocks of table already in the prefix cache
+	skipped      int  // times passed over while the oldest waiting
+	starved      int  // iterations in a row without a share of the prefill budget
+	share        int  // prompt tokens to compute this iteration, if prefilling
+}
+
+// prefilling reports whether the sequence's next computation is prompt work
+// (including recomputation after preemption) rather than one decoded token.
+func (q *sequence) prefilling() bool {
+	return q.generated == 0 || len(q.history)-q.table.Len() > 1
 }
 
 // New starts a scheduler over backend.
@@ -284,7 +330,8 @@ func (s *Scheduler) retire(seq *sequence, final engine.Event) {
 // admit starts waiting sequences while batch slots and KV blocks allow.
 func (s *Scheduler) admit() {
 	for len(s.running) < s.cfg.MaxBatch && len(s.waiting) > 0 {
-		seq := s.waiting[0]
+		at := s.next()
+		seq := s.waiting[at]
 		table := s.openTable(seq.history)
 		// Keep a block of headroom per running sequence, so that admitting does
 		// not immediately force a preemption. A lone sequence is known to fit.
@@ -292,7 +339,10 @@ func (s *Scheduler) admit() {
 			table.Reset()
 			return
 		}
-		s.waiting = append(s.waiting[:0], s.waiting[1:]...)
+		if at > 0 {
+			s.waiting[0].skipped++
+		}
+		s.waiting = append(s.waiting[:at], s.waiting[at+1:]...)
 		seq.table = table
 		seq.indexed = table.Len() / s.cfg.BlockSize
 		if !seq.admitted {
@@ -304,11 +354,27 @@ func (s *Scheduler) admit() {
 			}
 		}
 		// Insert by arrival, which is where preemption order comes from.
-		at := sort.Search(len(s.running), func(i int) bool { return s.running[i].id > seq.id })
+		at = sort.Search(len(s.running), func(i int) bool { return s.running[i].id > seq.id })
 		s.running = append(s.running, nil)
 		copy(s.running[at+1:], s.running[at:])
 		s.running[at] = seq
 	}
+}
+
+// next returns the index in waiting of the request to admit. A request that
+// does not fit blocks those behind it under either policy, so nothing that has
+// been chosen can be starved of blocks.
+func (s *Scheduler) next() int {
+	if s.cfg.Policy != ShortestPromptFirst || s.waiting[0].skipped >= s.cfg.MaxSkips {
+		return 0
+	}
+	best := 0
+	for i, seq := range s.waiting {
+		if len(seq.history) < len(s.waiting[best].history) {
+			best = i
+		}
+	}
+	return best
 }
 
 // openTable returns a block table for tokens that already covers whatever the
@@ -342,6 +408,7 @@ func (s *Scheduler) available() int {
 func (s *Scheduler) preempt(seq *sequence) {
 	seq.table.Reset()
 	seq.table = nil
+	seq.share, seq.starved = 0, 0
 	at := sort.Search(len(s.waiting), func(i int) bool { return s.waiting[i].id > seq.id })
 	s.waiting = append(s.waiting, nil)
 	copy(s.waiting[at+1:], s.waiting[at:])
@@ -349,16 +416,62 @@ func (s *Scheduler) preempt(seq *sequence) {
 	s.counts.Preemptions++
 }
 
+// allocate divides the PrefillChunk budget between the prefilling sequences,
+// in the order the policy prefers them. Under shortest-prompt-first, one that
+// has gone MaxSkips iterations without a share is served first.
+func (s *Scheduler) allocate() {
+	if s.cfg.PrefillChunk <= 0 {
+		return
+	}
+	var prefilling []*sequence
+	for _, seq := range s.running { // arrival order
+		if seq.prefilling() {
+			prefilling = append(prefilling, seq)
+		}
+	}
+	if s.cfg.Policy == ShortestPromptFirst {
+		rank := func(q *sequence) int {
+			if q.starved >= s.cfg.MaxSkips {
+				return 0
+			}
+			return len(q.history) - q.table.Len()
+		}
+		sort.SliceStable(prefilling, func(i, j int) bool { return rank(prefilling[i]) < rank(prefilling[j]) })
+	}
+	budget := s.cfg.PrefillChunk
+	for _, seq := range prefilling {
+		seq.share = min(budget, len(seq.history)-seq.table.Len())
+		budget -= seq.share
+		if seq.share == 0 {
+			seq.starved++
+		} else {
+			seq.starved = 0
+		}
+	}
+}
+
 // plan chooses what each running sequence computes this iteration and reserves
-// the KV positions for it. If the pool runs short it first evicts cached blocks
-// and then preempts the youngest sequences.
+// the KV positions for it. A decoding sequence always computes its one new
+// token; a prefilling one computes its share of the budget, and sits the
+// iteration out if that is nothing. If the pool runs short, plan first evicts
+// cached blocks and then preempts the youngest sequences.
 func (s *Scheduler) plan() ([]*sequence, []model.Segment) {
+	s.allocate()
 	batch := make([]*sequence, 0, len(s.running))
 	segments := make([]model.Segment, 0, len(s.running))
 	for i := 0; i < len(s.running); i++ {
 		seq := s.running[i]
 		pos := seq.table.Len()
 		tokens := seq.history[pos:]
+		partial := false
+		if s.cfg.PrefillChunk > 0 && seq.prefilling() {
+			if seq.share == 0 {
+				continue
+			}
+			if seq.share < len(tokens) {
+				tokens, partial = tokens[:seq.share], true
+			}
+		}
 		// Make room, preempting from the young end if eviction is not enough.
 		// Only sequences after i, which have no segment yet, or i itself can be
 		// chosen.
@@ -379,7 +492,7 @@ func (s *Scheduler) plan() ([]*sequence, []model.Segment) {
 			break
 		}
 		batch = append(batch, seq)
-		segments = append(segments, model.Segment{Cache: seq.table, Pos: pos, Tokens: tokens})
+		segments = append(segments, model.Segment{Cache: seq.table, Pos: pos, Tokens: tokens, NoLogits: partial})
 	}
 	return batch, segments
 }
