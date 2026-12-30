@@ -153,3 +153,10 @@ Appended as choices are made.
 35. **Idle workers sleep; they do not spin.** Spinning was measured to be up to
     45% faster for a single request at about seven times the CPU (see
     BENCHMARKS.md). Related matmuls share one parallel loop instead.
+36. **The dashboard is one embedded HTML file** with hand-written SVG charts: no
+    build step and nothing loaded from elsewhere (its content security policy
+    enforces that). The server streams running totals; the page derives rates
+    over 2 s and the cache hit rate over 10 s, since lookups happen only at
+    admission.
+37. **Dashboard streams end when shutdown starts,** or an open browser tab would
+    hold the server for the whole grace period.
