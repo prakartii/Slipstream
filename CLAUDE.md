@@ -47,6 +47,9 @@ go vet ./...
 go test ./...
 go test -race ./...                              # required before every commit
 go test -run '^$' -bench . -benchmem ./...       # Go benchmarks
+go test -run '^$' -fuzz '^FuzzCompletionRequest$' -fuzztime 90s ./internal/server
+go test -run '^$' -fuzz '^FuzzChatRequest$' -fuzztime 90s ./internal/server
+go test -run '^$' -fuzz '^FuzzRoundTrip$' -fuzztime 90s ./internal/tokenizer
 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...   # lint (needs a recent Go)
 gofmt -l .                                       # must print nothing
 ```
@@ -119,8 +122,8 @@ kernels are far slower than optimized engines; never imply otherwise.
 - [x] Phase 6: prefix caching (`-prefix-cache`, on by default)
 - [x] Phase 7: FCFS/SPF and chunked prefill (`-policy`, `-prefill-chunk`)
 - [x] Phase 8: `/metrics`, slog, `cmd/loadgen`, `cmd/bench`
-- [ ] Phase 9: benchmark and analysis
-- [ ] Phase 10: robustness
+- [x] Phase 9: benchmark and analysis (docs/BENCHMARKS.md, benchmarks/results/15M.json)
+- [x] Phase 10: robustness (fuzzing, disconnect stress, shutdown under load)
 - [ ] Phase 11: live dashboard
 - [ ] Phase 12: polish
 - [ ] Stretch: int8 quantization; optional llama.cpp backend
