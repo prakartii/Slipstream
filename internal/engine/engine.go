@@ -107,15 +107,18 @@ func (r *Request) Judge(token, generated int) Event {
 
 // Stats is a snapshot of an engine's state and lifetime counters.
 type Stats struct {
-	Waiting, Running        int   // requests queued and in progress
-	BatchSize               int   // sequences in the last forward pass
-	BlocksUsed, BlocksFree  int   // KV pool occupancy
-	PrefixHitTokens         int64 // prompt tokens served from the prefix cache
-	PrefixLookupTokens      int64 // prompt tokens looked up in it
-	PromptTokens            int64 // prompt tokens processed by the model
-	GeneratedTokens         int64
-	Iterations, Preemptions int64
-	Finished                map[FinishReason]int64
+	Waiting, Running int // requests queued and in progress
+	BatchSize        int // sequences in the last forward pass
+	// KV pool occupancy, in blocks: held by sequences, held only by the prefix
+	// cache (and so reclaimable), and free.
+	BlocksUsed, BlocksCached, BlocksFree int
+	PrefixEvictions                      int64 // blocks evicted from the prefix cache
+	PrefixHitTokens                      int64 // prompt tokens served from the prefix cache
+	PrefixLookupTokens                   int64 // prompt tokens looked up in it
+	PromptTokens                         int64 // prompt tokens processed by the model
+	GeneratedTokens                      int64
+	Iterations, Preemptions              int64
+	Finished                             map[FinishReason]int64
 }
 
 // Engine serves generation requests.

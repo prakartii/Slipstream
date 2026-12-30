@@ -16,6 +16,7 @@ import (
 	"github.com/prakartii/Slipstream/internal/engine"
 	"github.com/prakartii/Slipstream/internal/kv"
 	"github.com/prakartii/Slipstream/internal/model"
+	"github.com/prakartii/Slipstream/internal/prefix"
 	"github.com/prakartii/Slipstream/internal/sampler"
 )
 
@@ -23,10 +24,14 @@ import (
 type Config struct {
 	MaxBatch  int // sequences running at once, default 32
 	BlockSize int // token positions per KV block, default 16
-	// Blocks is the size of the KV pool. The default holds four sequences of
-	// the model's full context length.
+	// Blocks is the size of the KV pool. By default it is whatever fits in
+	// DefaultKVBytes, but no more than twice what MaxBatch sequences of the
+	// model's full context length need, and never less than one such sequence.
 	Blocks   int
 	MaxQueue int // waiting requests, default 256
+	// PrefixCache shares the KV blocks of common prompt prefixes between
+	// requests.
+	PrefixCache bool
 }
 
 func (c *Config) setDefaults(m model.Config) {
@@ -37,18 +42,24 @@ func (c *Config) setDefaults(m model.Config) {
 		c.BlockSize = 16
 	}
 	if c.Blocks <= 0 {
-		c.Blocks = 4 * ((m.SeqLen + c.BlockSize - 1) / c.BlockSize)
+		context := (m.SeqLen + c.BlockSize - 1) / c.BlockSize
+		block := kv.PoolConfig{BlockSize: c.BlockSize, Layers: m.Layers, KVDim: m.KVDim()}.BytesPerBlock()
+		c.Blocks = max(context, min(DefaultKVBytes/block, 2*c.MaxBatch*context))
 	}
 	if c.MaxQueue <= 0 {
 		c.MaxQueue = 256
 	}
 }
 
+// DefaultKVBytes is the memory budget of the default KV pool.
+const DefaultKVBytes = 256 << 20
+
 // Scheduler implements engine.Engine with continuous batching.
 type Scheduler struct {
 	cfg     Config
 	backend engine.Backend
 	blocks  *kv.BlockPool
+	cache   *prefix.Cache // nil when prefix caching is off
 
 	wake chan struct{}
 	quit chan struct{}
@@ -68,8 +79,10 @@ type Scheduler struct {
 	arrived uint64
 	counts  engine.Stats // counters published to stats once per iteration
 
-	// check, when set by tests, runs after every iteration.
-	check func()
+	// check, when set by tests, runs after every iteration; observe sees the
+	// logits each token is sampled from.
+	check   func()
+	observe func(history []int, logits []float32)
 }
 
 type sequence struct {
@@ -84,6 +97,10 @@ type sequence struct {
 	history   []int
 	generated int
 	table     *kv.Table // nil while waiting
+
+	admitted     bool // has been admitted before
+	cachedTokens int  // prompt tokens found in the cache at first admission
+	indexed      int  // full blocks of table already in the prefix cache
 }
 
 // New starts a scheduler over backend.
@@ -111,6 +128,9 @@ func newScheduler(backend engine.Backend, cfg Config) (*Scheduler, error) {
 		wake:    make(chan struct{}, 1),
 		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
+	}
+	if cfg.PrefixCache {
+		s.cache = prefix.New(blocks)
 	}
 	s.counts.Finished = map[engine.FinishReason]int64{}
 	s.publish()
@@ -256,6 +276,7 @@ func (s *Scheduler) retire(seq *sequence, final engine.Event) {
 		seq.table = nil
 	}
 	s.counts.Finished[final.Finish]++
+	final.CachedTokens = seq.cachedTokens
 	seq.events <- final
 	close(seq.events)
 }
@@ -264,19 +285,56 @@ func (s *Scheduler) retire(seq *sequence, final engine.Event) {
 func (s *Scheduler) admit() {
 	for len(s.running) < s.cfg.MaxBatch && len(s.waiting) > 0 {
 		seq := s.waiting[0]
+		table := s.openTable(seq.history)
 		// Keep a block of headroom per running sequence, so that admitting does
 		// not immediately force a preemption. A lone sequence is known to fit.
-		if len(s.running) > 0 && s.blocks.BlocksFor(len(seq.history))+len(s.running) > s.blocks.Free() {
+		if len(s.running) > 0 && table.Needed(len(seq.history)-table.Len())+len(s.running) > s.available() {
+			table.Reset()
 			return
 		}
 		s.waiting = append(s.waiting[:0], s.waiting[1:]...)
-		seq.table = kv.NewTable(s.blocks)
+		seq.table = table
+		seq.indexed = table.Len() / s.cfg.BlockSize
+		if !seq.admitted {
+			seq.admitted = true
+			seq.cachedTokens = table.Len()
+			if s.cache != nil {
+				s.counts.PrefixLookupTokens += int64(len(seq.history))
+				s.counts.PrefixHitTokens += int64(table.Len())
+			}
+		}
 		// Insert by arrival, which is where preemption order comes from.
 		at := sort.Search(len(s.running), func(i int) bool { return s.running[i].id > seq.id })
 		s.running = append(s.running, nil)
 		copy(s.running[at+1:], s.running[at:])
 		s.running[at] = seq
 	}
+}
+
+// openTable returns a block table for tokens that already covers whatever the
+// prefix cache holds of them. At least one token is always left to compute,
+// since its logits are needed; if the cache holds that one too, its block is
+// copied on write.
+func (s *Scheduler) openTable(tokens []int) *kv.Table {
+	if s.cache == nil {
+		return kv.NewTable(s.blocks)
+	}
+	blocks := s.cache.Lookup(tokens)
+	n := len(blocks) * s.cfg.BlockSize
+	if n >= len(tokens) {
+		n = len(tokens) - 1
+		blocks = blocks[:s.blocks.BlocksFor(n)]
+	}
+	return kv.NewSharedTable(s.blocks, blocks, n)
+}
+
+// available is how many blocks could be allocated, counting cached blocks that
+// could be evicted.
+func (s *Scheduler) available() int {
+	if s.cache == nil {
+		return s.blocks.Free()
+	}
+	return s.blocks.Free() + s.cache.Evictable()
 }
 
 // preempt takes a sequence off the batch and frees its blocks. Its tokens and
@@ -292,8 +350,8 @@ func (s *Scheduler) preempt(seq *sequence) {
 }
 
 // plan chooses what each running sequence computes this iteration and reserves
-// the KV positions for it, preempting the youngest sequences if the pool runs
-// short.
+// the KV positions for it. If the pool runs short it first evicts cached blocks
+// and then preempts the youngest sequences.
 func (s *Scheduler) plan() ([]*sequence, []model.Segment) {
 	batch := make([]*sequence, 0, len(s.running))
 	segments := make([]model.Segment, 0, len(s.running))
@@ -301,9 +359,16 @@ func (s *Scheduler) plan() ([]*sequence, []model.Segment) {
 		seq := s.running[i]
 		pos := seq.table.Len()
 		tokens := seq.history[pos:]
-		// Make room by preempting from the young end. Only sequences after i,
-		// which have no segment yet, or i itself can be chosen.
-		for seq.table.Needed(len(tokens)) > s.blocks.Free() && len(s.running) > i+1 {
+		// Make room, preempting from the young end if eviction is not enough.
+		// Only sequences after i, which have no segment yet, or i itself can be
+		// chosen.
+		for short := seq.table.Needed(len(tokens)) - s.blocks.Free(); short > 0; short = seq.table.Needed(len(tokens)) - s.blocks.Free() {
+			if s.cache != nil && s.cache.Evict(short) > 0 {
+				continue
+			}
+			if len(s.running) <= i+1 {
+				break
+			}
 			victim := s.running[len(s.running)-1]
 			s.running = s.running[:len(s.running)-1]
 			s.preempt(victim)
@@ -335,6 +400,16 @@ func (s *Scheduler) run(batch []*sequence, segments []model.Segment) {
 		}
 		return
 	}
+	// The new blocks now hold real keys and values, so others may share them.
+	// This comes before sampling, which may free a finished sequence's table.
+	if s.cache != nil {
+		for _, seq := range batch {
+			if full := seq.table.Len() / s.cfg.BlockSize; full > seq.indexed {
+				s.cache.Insert(seq.history, seq.table)
+				seq.indexed = full
+			}
+		}
+	}
 	for i, seq := range batch {
 		if len(segments[i].Tokens) > 1 {
 			s.counts.PromptTokens += int64(len(segments[i].Tokens))
@@ -343,6 +418,9 @@ func (s *Scheduler) run(batch []*sequence, segments []model.Segment) {
 		}
 		if logits[i] == nil {
 			continue
+		}
+		if s.observe != nil {
+			s.observe(seq.history, logits[i])
 		}
 		token := seq.sampler.Sample(logits[i])
 		ev := seq.req.Judge(token, seq.generated)
@@ -389,7 +467,12 @@ func (s *Scheduler) publish() {
 	if len(s.running) == 0 {
 		s.stats.BatchSize = 0
 	}
-	s.stats.BlocksUsed, s.stats.BlocksFree = s.blocks.Used(), s.blocks.Free()
+	cached := 0
+	if s.cache != nil {
+		cached = s.cache.Evictable()
+		s.stats.PrefixEvictions = s.cache.Evictions()
+	}
+	s.stats.BlocksUsed, s.stats.BlocksCached, s.stats.BlocksFree = s.blocks.Used()-cached, cached, s.blocks.Free()
 }
 
 // shutdown cancels everything when the scheduler is closed.

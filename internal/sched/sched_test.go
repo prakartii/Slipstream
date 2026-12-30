@@ -40,6 +40,9 @@ func newChecked(t testing.TB, b engine.Backend, cfg Config) *Scheduler {
 	}
 	s.check = func() {
 		var held []kv.BlockID
+		if s.cache != nil {
+			held = s.cache.Blocks()
+		}
 		for _, seq := range s.running {
 			held = append(held, seq.table.Blocks()...)
 		}
@@ -61,9 +64,13 @@ func newChecked(t testing.TB, b engine.Backend, cfg Config) *Scheduler {
 }
 
 func TestEngineContract(t *testing.T) {
-	enginetest.Run(t, func(t testing.TB, b engine.Backend, maxQueue int) engine.Engine {
-		return newChecked(t, b, Config{MaxQueue: maxQueue})
-	})
+	for name, cached := range map[string]bool{"plain": false, "prefix cache": true} {
+		t.Run(name, func(t *testing.T) {
+			enginetest.Run(t, func(t testing.TB, b engine.Backend, maxQueue int) engine.Engine {
+				return newChecked(t, b, Config{MaxQueue: maxQueue, PrefixCache: cached})
+			})
+		})
+	}
 }
 
 func submit(t testing.TB, e engine.Engine, r engine.Request) <-chan engine.Event {
@@ -361,7 +368,7 @@ func TestBackendErrorFailsBatchAndRecovers(t *testing.T) {
 // pool. Every response that completes must equal the reference, and no block
 // may be lost.
 func TestStress(t *testing.T) {
-	rounds := 6
+	rounds := 12
 	if testing.Short() {
 		rounds = 1
 	}
@@ -370,11 +377,13 @@ func TestStress(t *testing.T) {
 		fake := engine.NewFake(engine.FakeConfig{PerCall: time.Duration(rng.Intn(200)) * time.Microsecond, EOSAt: 100})
 		cfg := Config{MaxBatch: 1 + rng.Intn(16), BlockSize: 1 + rng.Intn(16), MaxQueue: 1000}
 		cfg.Blocks = (96+cfg.BlockSize-1)/cfg.BlockSize + rng.Intn(60)
+		cfg.PrefixCache = round%2 == 1
 		s := newChecked(t, fake, cfg)
 
 		var wg sync.WaitGroup
 		for c := 0; c < 120; c++ {
-			prompt := enginetest.Prompt(int64(rng.Intn(1000)), 1+rng.Intn(48))
+			// A few seeds, so that prompts often share prefixes.
+			prompt := enginetest.Prompt(int64(rng.Intn(6)), 1+rng.Intn(48))
 			maxTokens := 1 + rng.Intn(48)
 			var cancelAfter time.Duration = -1
 			if rng.Intn(3) == 0 {
@@ -423,7 +432,7 @@ func TestStress(t *testing.T) {
 		if finished != 120 {
 			t.Errorf("round %d: %d requests finished, want 120", round, finished)
 		}
-		t.Logf("round %d: batch %d, block %d x %d, %d preemptions, finished %v",
-			round, cfg.MaxBatch, cfg.BlockSize, cfg.Blocks, st.Preemptions, st.Finished)
+		t.Logf("round %d: batch %d, block %d x %d, cache %v, %d preemptions, %d cached tokens, %d evictions, finished %v",
+			round, cfg.MaxBatch, cfg.BlockSize, cfg.Blocks, cfg.PrefixCache, st.Preemptions, st.PrefixHitTokens, st.PrefixEvictions, st.Finished)
 	}
 }
