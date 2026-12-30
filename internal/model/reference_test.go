@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prakartii/Slipstream/internal/kv"
 	"github.com/prakartii/Slipstream/internal/sampler"
 	"github.com/prakartii/Slipstream/internal/tokenizer"
 )
@@ -168,6 +170,11 @@ func TestGolden(t *testing.T) {
 			got := generate(t, m, nil, ids, len(c.Greedy))
 			if !reflect.DeepEqual(got, c.Greedy) {
 				t.Fatalf("greedy ids = %v, want %v", got, c.Greedy)
+			}
+			cfg := m.Config()
+			blocks := fragmentedPool(t, cfg, 32, 16, rand.New(rand.NewSource(1)))
+			if paged := generateWith(t, m, nil, kv.NewTable(blocks), ids, len(c.Greedy)); !reflect.DeepEqual(paged, c.Greedy) {
+				t.Fatalf("paged greedy ids = %v, want %v", paged, c.Greedy)
 			}
 			t.Logf("%q", tok.Decode(append(ids, got...)))
 		})

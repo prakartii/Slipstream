@@ -38,13 +38,29 @@ func forwardOne(t testing.TB, r *Runner, cache kv.Cache, pos int, tokens ...int)
 
 func generate(t testing.TB, m *Model, pool *tensor.Pool, prompt []int, n int) []int {
 	t.Helper()
-	r, cache := m.NewRunner(pool), newCache(m)
+	return generateWith(t, m, pool, newCache(m), prompt, n)
+}
+
+// generateWith decodes greedily using the given cache. Block tables are
+// extended as the sequence grows.
+func generateWith(t testing.TB, m *Model, pool *tensor.Pool, cache kv.Cache, prompt []int, n int) []int {
+	t.Helper()
+	r := m.NewRunner(pool)
+	extend := func(more int) {
+		if tb, ok := cache.(*kv.Table); ok {
+			if err := tb.Extend(more); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	extend(len(prompt))
 	logits := forwardOne(t, r, cache, 0, prompt...)
 	pos := len(prompt)
 	var out []int
 	for len(out) < n {
 		tok := sampler.Argmax(logits)
 		out = append(out, tok)
+		extend(1)
 		logits = forwardOne(t, r, cache, pos, tok)
 		pos++
 	}
